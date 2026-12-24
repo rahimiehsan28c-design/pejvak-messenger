@@ -14,7 +14,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
-    <Version>1.7.0</Version>
+    <Version>1.9.0</Version>
     <Product>Pejvak Messenger</Product>
     <Company>Pejvak</Company>
     <Copyright>Copyright © 2026 Pejvak</Copyright>
@@ -37,6 +37,8 @@
     <Compile Include="..\src\ScreenShare.cs" Link="Engine\ScreenShare.cs" />
     <Compile Include="..\src\Emoji.cs" Link="Engine\Emoji.cs" />
     <Compile Include="..\src\Contacts.cs" Link="Engine\Contacts.cs" />
+    <Compile Include="..\src\RemoteControl.cs" Link="Engine\RemoteControl.cs" />
+    <Compile Include="..\src\Social.cs" Link="Engine\Social.cs" />
     <EmbeddedResource Include="..\assets\logo.svg" LogicalName="logo.svg" />
     <EmbeddedResource Include="..\assets\logo-512.png" LogicalName="logo-512.png" />
   </ItemGroup>

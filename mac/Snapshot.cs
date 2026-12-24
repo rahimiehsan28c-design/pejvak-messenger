@@ -98,6 +98,20 @@ namespace Hallway
             svc.DemoAdd(mc, thanks);
             svc.DemoAdd(mc, new ChatMessage { Id = Util.NewId(), Kind = "deleted", FromId = marcus.Id, FromName = marcus.Name, Time = now.AddMinutes(-7) });
             svc.SetPinned(group, true);
+            label.SetReaction("👍", priya.Id, priya.Name, true);
+            label.SetReaction("👍", tom.Id, tom.Name, true);
+            label.SetReaction("🎉", sofia.Id, sofia.Name, true);
+            thanks.Edited = true;
+            var notice = Msg(reception, "The office will close at 3pm on Thursday for the holiday. Please log off and take your laptops home.", now.AddMinutes(-3));
+            notice.MustRead = true;
+            svc.DemoAdd(news, notice);
+            var ann = Mine(svc, "Please be in the main room at 10 for the monthly meeting.", now.AddMinutes(-2));
+            ann.MustRead = true;
+            ann.AudienceIds.AddRange(new[] { priya.Id, sofia.Id, tom.Id });
+            ann.AudienceNames.AddRange(new[] { priya.Name, sofia.Name, tom.Name });
+            ann.AddAck(priya.Id, priya.Name);
+            ann.AddAck(tom.Id, tom.Name);
+            svc.DemoAdd(group, ann);
 
             svc.DemoAdd(news, new ChatMessage { Id = Util.NewId(), Kind = "system", Text = "You're now following Office news, a channel by Reception", Time = yesterday });
             svc.DemoAdd(news, Msg(reception, "Reminder: the building is closed on Friday for maintenance. Please take laptops home on Thursday.", yesterday.AddHours(2)));

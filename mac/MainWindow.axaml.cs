@@ -100,7 +100,7 @@ namespace Hallway
                 var pin = current?.CurrentPin;
                 if (pin != null) svc.SetPin(current, pin.MsgId, pin.Text, false);
             };
-            ReplyCancel.Click += (s, e) => ClearReply();
+            ReplyCancel.Click += (s, e) => { if (editing != null) CancelEdit(); else ClearReply(); };
             MentionList.SelectionChanged += (s, e) =>
             {
                 // Mouse click picks a person; arrow keys only move the highlight.
@@ -160,6 +160,7 @@ namespace Hallway
             InitScreenShare();
             InitNetBanner();
             InitEmoji();
+            InitSocial();
             if (svc.Settings.WindowWidth >= 780 && svc.Settings.WindowHeight >= 500)
             {
                 Width = svc.Settings.WindowWidth;
@@ -454,6 +455,7 @@ namespace Hallway
             c.Unread = 0;
             ChatPane.DataContext = c;
             UpdateScreenButton();
+            OnChatOpened(c);
             c.Messages.CollectionChanged += OnMessagesChanged;
             EmptyState.IsVisible = false;
             ChatPane.IsVisible = true;
@@ -540,7 +542,9 @@ namespace Hallway
             var text = Composer.Text ?? "";
             if (current == null || !current.CanPost || text.Trim().Length == 0) return;
             var mentions = mentionIds.Where(kv => text.Contains("@" + kv.Key)).Select(kv => kv.Value).ToList();
-            svc.SendText(current, text, replyTo, mentions, null);
+            if (editing != null) { svc.EditMessage(current, editing, text); CancelEdit(); return; }
+            svc.SendText(current, text, replyTo, mentions, null, mustReadOn);
+            SetMustRead(false);
             restoringDraft = true;
             Composer.Text = "";
             restoringDraft = false;
@@ -570,7 +574,9 @@ namespace Hallway
                 }
                 if (e.Key == Key.Escape) { CloseMention(); e.Handled = true; return; }
             }
+            if (e.Key == Key.Escape && editing != null) { CancelEdit(); e.Handled = true; return; }
             if (e.Key == Key.Escape && replyTo != null) { ClearReply(); e.Handled = true; return; }
+            if (e.Key == Key.Up && string.IsNullOrEmpty(Composer.Text) && editing == null && EditLast()) { e.Handled = true; return; }
             if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
             {
                 e.Handled = true;
@@ -720,7 +726,10 @@ namespace Hallway
             for (var el = e.Source as StyledElement; el != null; el = el.Parent)
                 if (el is SelectableTextBlock stb) { selection = stb.SelectedText; break; }
             var items = new List<Control>();
+            var reactions = ReactionRow(c, m);
+            if (reactions != null) { items.Add(reactions); items.Add(new Separator()); }
             if (c.CanPost) items.Add(Item("Reply", "reply", () => SetReply(m)));
+            if (svc.CanEdit(c, m)) items.Add(Item("Edit", "edit", () => StartEdit(m)));
             items.Add(Item("Forward…", "forward", async () =>
             {
                 var targets = await Dialogs.Forward(this, svc, new List<ChatMessage> { m }, c);
@@ -790,7 +799,9 @@ namespace Hallway
         {
             Button b = null;
             for (var el = e.Source as StyledElement; el != null && b == null; el = el.Parent) b = el as Button;
+            if (b?.DataContext is ReactionChip chip && current != null) { svc.ToggleReaction(current, chip.Msg, chip.Emoji); return; }
             if (b?.DataContext is not ChatMessage m) return;
+            if ((b.Tag as string) == "ack") { svc.ConfirmRead(current, m); return; }
             switch (b.Tag as string)
             {
                 case "copy": CopyMessage(m); break;
@@ -856,6 +867,7 @@ namespace Hallway
             selectMode = true;
             SelCount.Text = selected.Count == 1 ? "1 selected" : selected.Count + " selected";
             SelSave.IsVisible = !current.IsSaved;
+            UpdateDeleteAll();
             SelectBar.IsVisible = true;
         }
 

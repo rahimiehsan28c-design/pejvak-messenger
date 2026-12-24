@@ -166,7 +166,8 @@ namespace Hallway
                 return closed ? "This channel has been closed." : "Only the channel's admins can post here.";
             }
         }
-        public bool CanSendFiles { get { return !blocked && (Kind == ConvKind.Person || Kind == ConvKind.Saved); } }
+        /// Files go one-to-one, to Saved messages, and to groups, channels (admins) and Everyone (people online).
+        public bool CanSendFiles { get { return CanPost && !blocked; } }
 
         // ---- chat list: last message, pinned and blocked
         string preview;
@@ -332,7 +333,8 @@ namespace Hallway
         public string Kind { get; set; }          // text | file | system
         public string FromId { get; set; }
         public string FromName { get; set; }
-        public string Text { get; set; }
+        string text;
+        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsPlainText"); } }
         public DateTime Time { get; set; }
         public bool Mine { get; set; }
         public bool ShowSender { get; set; }
@@ -422,6 +424,89 @@ namespace Hallway
         public bool CanWatch { get { return !Mine && screenLive; } }
         public bool CanStopShare { get { return Mine && screenLive; } }
 
+        // ---- edited
+        bool edited;
+        public bool Edited { get { return edited; } set { if (Set(ref edited, value)) Raise("Footer"); } }
+
+        // ---- "must read" announcements
+        bool mustRead, acked;
+        /// The sender asked everyone to confirm they've read it.
+        public bool MustRead { get { return mustRead; } set { if (Set(ref mustRead, value)) Raise("NeedsAck", "ShowAckStatus", "AckText", "IsMustRead"); } }
+        public bool IsMustRead { get { return mustRead; } }
+        public string MustReadBanner { get { return Mine ? "Must-read announcement" : "Announcement · please confirm you've read it"; } }
+        /// I (a receiver) clicked "Got it".
+        public bool Acked { get { return acked; } set { if (Set(ref acked, value)) Raise("NeedsAck", "AckedByMe"); } }
+        public bool NeedsAck { get { return mustRead && !Mine && !acked; } }
+        public bool AckedByMe { get { return mustRead && !Mine && acked; } }
+        public bool ShowAckStatus { get { return mustRead && Mine; } }
+        readonly List<string> ackIds = new List<string>(), ackNames = new List<string>();
+        public List<string> AckIds { get { return ackIds; } }
+        public List<string> AckNames { get { return ackNames; } }
+        /// Who it was sent to (sender only), with names, for "Read by 3 of 8" and the not-yet list.
+        public List<string> AudienceIds = new List<string>();
+        public List<string> AudienceNames = new List<string>();
+        public bool AddAck(string id, string name)
+        {
+            if (ackIds.Contains(id)) return false;
+            ackIds.Add(id);
+            ackNames.Add(name ?? "");
+            Raise("AckText", "AckTip");
+            return true;
+        }
+        public string AckText
+        {
+            get
+            {
+                if (!mustRead || !Mine) return "";
+                int total = Math.Max(AudienceIds.Count, ackIds.Count);
+                return total > 0 ? "Read by " + ackIds.Count + " of " + total : "Read by " + ackIds.Count;
+            }
+        }
+        public string AckTip
+        {
+            get
+            {
+                var not = new List<string>();
+                for (int i = 0; i < AudienceIds.Count; i++)
+                    if (!ackIds.Contains(AudienceIds[i])) not.Add(i < AudienceNames.Count ? AudienceNames[i] : "?");
+                return (ackNames.Count > 0 ? "Read: " + string.Join(", ", ackNames) : "No one has confirmed yet") +
+                       (not.Count > 0 ? "\nNot yet: " + string.Join(", ", not) : "");
+            }
+        }
+
+        // ---- reactions
+        /// The current user's id, so reaction chips can show which ones are yours.
+        [ThreadStatic] public static string SelfId; // per thread: each test PC runs on its own; the app uses one UI thread
+        readonly List<string[]> reactions = new List<string[]>(); // { emoji, person id, name }
+        public List<string[]> ReactionList { get { return reactions; } }
+        public bool SetReaction(string emoji, string id, string name, bool on)
+        {
+            int i = reactions.FindIndex(r => r[0] == emoji && r[1] == id);
+            if (on == (i >= 0)) return false;
+            if (on) reactions.Add(new[] { emoji, id, name ?? "" });
+            else reactions.RemoveAt(i);
+            Raise("Reactions", "HasReactions");
+            return true;
+        }
+        public bool HasReactions { get { return reactions.Count > 0; } }
+        /// One chip per emoji: "👍 3", highlighted when one of them is yours.
+        public List<ReactionChip> Reactions
+        {
+            get
+            {
+                var chips = new List<ReactionChip>();
+                foreach (var r in reactions)
+                {
+                    var chip = chips.FirstOrDefault(x => x.Emoji == r[0]);
+                    if (chip == null) chips.Add(chip = new ReactionChip { Emoji = r[0], Msg = this });
+                    chip.Count++;
+                    chip.Names.Add(r[1] == SelfId ? "You" : r[2]);
+                    if (r[1] == SelfId) chip.Mine = true;
+                }
+                return chips;
+            }
+        }
+
         public ChatMessage() { Kind = "text"; }
 
         public string State { get { return state; } set { if (Set(ref state, value)) Raise("Footer", "IsFailed"); } }
@@ -460,7 +545,7 @@ namespace Hallway
         public bool AccentBubble { get { return Mine && Kind == "text"; } }
         public bool IsRtl { get { return Util.IsRtl(Text); } }
         public bool IsImage { get { return Kind == "file" && Util.MediaKind(FileName) == "photo"; } }
-        public bool ShowThumb { get { return IsImage && fileState == "done" && !string.IsNullOrEmpty(localPath); } }
+        public bool ShowThumb { get { return IsImage && (fileState == "done" || fileState == "shared") && !string.IsNullOrEmpty(localPath); } }
         public string SenderColor { get { return Util.AvatarColor(FromId); } }
         public string SenderLine { get { return string.IsNullOrEmpty(Origin) ? FromName : Origin; } }
         public string TimeText { get { return Util.FormatTime(Time); } }
@@ -487,10 +572,11 @@ namespace Hallway
         {
             get
             {
-                if (!(Mine && Kind == "text" && state != null)) return TimeText;
+                var time = edited ? TimeText + "  ·  edited" : TimeText;
+                if (!(Mine && Kind == "text" && state != null)) return time;
                 var label = StateLabel;
                 if (seenIds.Count > 0) label = seenIds.Count == 1 && seenIds[0] == ConvId ? "Seen" : "Seen by " + seenIds.Count;
-                return TimeText + "  ·  " + label;
+                return time + "  ·  " + label;
             }
         }
         public bool IsFailed { get { return Mine && (state == "failed" || state == "nobody"); } }
@@ -508,6 +594,7 @@ namespace Hallway
                     case "preparing": return "Preparing folder…";
                     case "transferring": return progress.ToString("0") + "%" + (speedText.Length > 0 ? " · " + speedText : "");
                     case "done": return Mine ? (string.IsNullOrEmpty(PeerName) ? "" : "Sent") : "Saved";
+                    case "shared": return downloads == 0 ? "Shared · no downloads yet" : downloads == 1 ? "Shared · 1 download" : "Shared · " + downloads + " downloads";
                     case "declined": return Mine ? PeerName + " declined" : "Declined";
                     case "cancelled": return string.IsNullOrEmpty(error) ? "Cancelled" : error;
                     case "failed": return string.IsNullOrEmpty(error) ? "Failed" : "Failed: " + error;
@@ -519,8 +606,11 @@ namespace Hallway
 
         public string FileStatusSep { get { return FileStatus.Length > 0 ? "  ·  " : ""; } }
         public bool CanAccept { get { return !Mine && fileState == "offered"; } }
-        public bool CanCancel { get { return fileState == "preparing" || fileState == "waiting" || fileState == "accepted" || fileState == "transferring"; } }
-        public bool CanOpen { get { return fileState == "done" && !string.IsNullOrEmpty(localPath); } }
+        public bool CanCancel { get { return fileState == "preparing" || fileState == "waiting" || fileState == "accepted" || fileState == "transferring" || fileState == "shared"; } }
+        public bool CanOpen { get { return (fileState == "done" || fileState == "shared") && !string.IsNullOrEmpty(localPath); } }
+        int downloads;
+        /// Group files: how many people have downloaded it from me.
+        public int Downloads { get { return downloads; } set { if (Set(ref downloads, value)) Raise("FileStatus"); } }
         public bool ShowProgress { get { return fileState == "transferring" || fileState == "accepted"; } }
         public bool HasActions { get { return CanAccept || CanCancel || CanOpen; } }
 
@@ -537,6 +627,12 @@ namespace Hallway
             if (HasReply) d["reply"] = new Dictionary<string, object> { { "id", ReplyId }, { "name", ReplyName ?? "" }, { "text", ReplyText ?? "" } };
             if (HasForward) d["fwd"] = Forwarded;
             if (MentionsMe) d["mention"] = true;
+            if (edited) d["edited"] = true;
+            if (mustRead) d["must"] = true;
+            if (acked) d["acked"] = true;
+            if (ackIds.Count > 0) { d["ackIds"] = ackIds.ToList(); d["ackNames"] = ackNames.ToList(); }
+            if (AudienceIds.Count > 0) { d["audIds"] = AudienceIds.ToList(); d["audNames"] = AudienceNames.ToList(); }
+            if (reactions.Count > 0) d["react"] = reactions.Select(r => (object)r.ToList()).ToList();
             if (IsFolder) d["folder"] = true;
             if (SeenSent) d["ss"] = true;
             if (seenIds.Count > 0) { d["seenIds"] = seenIds.ToList(); d["seenNames"] = seenNames.ToList(); }
@@ -548,6 +644,28 @@ namespace Hallway
                 d["fstate"] = fileState; d["path"] = localPath ?? ""; d["err"] = error ?? "";
             }
             return d;
+        }
+
+        static void ReadList(Dictionary<string, object> d, string key, List<string> into)
+        {
+            var list = Json.List(d, key);
+            if (list == null) return;
+            into.Clear();
+            foreach (var o in list) into.Add(Convert.ToString(o));
+        }
+
+        /// Replaces the reactions with a saved or received list of [emoji, id, name].
+        public void ReadReactions(System.Collections.IList list)
+        {
+            if (list == null) return;
+            reactions.Clear();
+            foreach (var o in list)
+            {
+                var r = o as System.Collections.IList;
+                if (r == null || r.Count < 3) continue;
+                reactions.Add(new[] { Convert.ToString(r[0]), Convert.ToString(r[1]), Convert.ToString(r[2]) });
+            }
+            Raise("Reactions", "HasReactions");
         }
 
         public static ChatMessage FromDict(Dictionary<string, object> d)
@@ -582,6 +700,12 @@ namespace Hallway
                 for (int i = 0; i < ids.Count; i++)
                     m.AddSeen(Convert.ToString(ids[i]), names != null && i < names.Count ? Convert.ToString(names[i]) : "");
             m.state = Json.Str(d, "state");
+            m.edited = Json.Bool(d, "edited");
+            m.mustRead = Json.Bool(d, "must");
+            m.acked = Json.Bool(d, "acked");
+            ReadList(d, "ackIds", m.ackIds); ReadList(d, "ackNames", m.ackNames);
+            ReadList(d, "audIds", m.AudienceIds); ReadList(d, "audNames", m.AudienceNames);
+            m.ReadReactions(Json.List(d, "react"));
             if (m.Kind == "screen") { m.ScreenId = Json.Str(d, "sid"); m.ScreenInfo = Json.Str(d, "info"); }
             if (m.Kind == "file")
             {
@@ -599,6 +723,18 @@ namespace Hallway
             }
             return m;
         }
+    }
+
+    /// A reaction under a message: the emoji, how many, whether one is mine, and who.
+    public class ReactionChip
+    {
+        public string Emoji { get; set; }
+        public int Count { get; set; }
+        public bool Mine { get; set; }
+        public List<string> Names = new List<string>();
+        public ChatMessage Msg { get; set; }
+        public string Tip { get { return string.Join(", ", Names); } }
+        public string CountText { get { return Count.ToString(); } }
     }
 
     public class PinInfo

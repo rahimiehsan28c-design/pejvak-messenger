@@ -5,7 +5,7 @@ setlocal
 cd /d "%~dp0"
 set "DOTNET=dotnet"
 if exist "%LOCALAPPDATA%\Microsoft\dotnet-sdk\dotnet.exe" set "DOTNET=%LOCALAPPDATA%\Microsoft\dotnet-sdk\dotnet.exe"
-set VERSION=1.7.0
+set VERSION=1.9.0
 set "PKGDIR=%~dp0..\out\mac"
 
 rem Regenerate the icon if it's missing (needs Windows PowerShell for the SVG renderer).

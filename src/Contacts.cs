@@ -103,7 +103,7 @@ namespace Hallway
             switch (t)
             {
                 case "msg": case "typing": case "screen": case "unsend": case "pin": return !shared;
-                case "fileoffer": case "buzz": case "screenask": return true;
+                case "fileoffer": case "buzz": case "screenask": case "controlask": return true;
                 default: return false;
             }
         }

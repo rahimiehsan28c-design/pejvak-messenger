@@ -155,6 +155,12 @@ namespace Hallway
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
             InitEmoji();
+            InitSocial();
+            // Reaching the top of a chat loads the earlier messages by itself.
+            msgScroll.ScrollChanged += (s, e) =>
+            {
+                if (current != null && current.HasOlder && e.VerticalChange < 0 && msgScroll.VerticalOffset < 40) ShowOlder();
+            };
             pinOpenButton.Click += (s, e) => OpenPin();
             unpinButton.Click += (s, e) =>
             {
@@ -162,7 +168,7 @@ namespace Hallway
                 var pin = current.CurrentPin;
                 svc.SetPin(current, pin.MsgId, pin.Text, false);
             };
-            replyCancel.Click += (s, e) => ClearReply();
+            replyCancel.Click += (s, e) => { if (editing != null) CancelEdit(); else ClearReply(); };
             mentionPopup.PlacementTarget = composer;
             mentionList.PreviewMouseLeftButtonUp += (s, e) =>
             {
@@ -527,6 +533,7 @@ namespace Hallway
         {
             { "Block", "" }, { "Unblock", "" }, { "Unpin chat", "" }, { "Pin chat", "" },
             { "Share my screen","" }, { "Stop sharing", "" }, { "Watch screen", "" }, { "Ask to see", "" },
+            { "Edit", "" },
             { "Reply", "" }, { "Forward", "" }, { "Unpin", "" }, { "Pin", "" },
             { "Select", "" }, { "Copy link", "" }, { "Copy", "" }, { "Open link", "" },
             { "Open received", "" }, { "Open", "" }, { "Show in folder", "" }, { "Show in chat", "" },
@@ -603,6 +610,7 @@ namespace Hallway
             chatPane.DataContext = c;
             UpdateScreenButton();
             ShowMessageList(c);
+            OnChatOpened(c);
             c.Messages.CollectionChanged += OnMessagesChanged;
             emptyState.Visibility = Visibility.Collapsed;
             chatPane.Visibility = Visibility.Visible;
@@ -637,7 +645,7 @@ namespace Hallway
 
         /// Each recently viewed chat keeps its own ready-made message list, so switching back to it is instant
         /// instead of rebuilding every bubble (which took about a second in long chats).
-        const int KeepLists = 6;
+        const int KeepLists = 15;
 
         void ShowMessageList(Conversation c)
         {
@@ -728,7 +736,9 @@ namespace Hallway
             if (current == null || !current.CanPost || composer.Text.Trim().Length == 0) return;
             var text = composer.Text;
             var mentions = mentionIds.Where(kv => text.Contains("@" + kv.Key)).Select(kv => kv.Value).ToList();
-            svc.SendText(current, text, replyTo, mentions, null);
+            if (editing != null) { svc.EditMessage(current, editing, text); CancelEdit(); return; }
+            svc.SendText(current, text, replyTo, mentions, null, mustReadOn);
+            SetMustRead(false);
             composer.Clear();
             mentionIds.Clear();
             ClearReply();
@@ -758,6 +768,7 @@ namespace Hallway
             selectMode = true;
             selCount.Text = selected.Count == 1 ? "1 selected" : selected.Count + " selected";
             selSave.Visibility = current.IsSaved ? Visibility.Collapsed : Visibility.Visible;
+            UpdateDeleteAll();
             selectBar.Visibility = Visibility.Visible;
         }
 
@@ -906,7 +917,9 @@ namespace Hallway
                 }
                 if (e.Key == Key.Escape) { CloseMention(); e.Handled = true; return; }
             }
+            if (e.Key == Key.Escape && editing != null) { CancelEdit(); e.Handled = true; return; }
             if (e.Key == Key.Escape && replyTo != null) { ClearReply(); e.Handled = true; return; }
+            if (e.Key == Key.Up && composer.Text.Length == 0 && editing == null && EditLast()) { e.Handled = true; return; }
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 e.Handled = true;
@@ -1149,7 +1162,9 @@ namespace Hallway
                 AddItem(msgMenu, "Delete for me", () => svc.DeleteMessage(c, m));
                 return;
             }
+            AddReactionRow(c, m);
             if (c.CanPost) AddItem(msgMenu, "Reply", () => SetReply(m));
+            if (svc.CanEdit(c, m)) AddItem(msgMenu, "Edit", () => StartEdit(m));
             AddItem(msgMenu, "Forward…", () =>
             {
                 var targets = Dialogs.Forward(W, svc, new List<ChatMessage> { m }, c);
@@ -1239,8 +1254,11 @@ namespace Hallway
         {
             var b = e.OriginalSource as Button;
             if (b == null) return;
+            var chip = b.DataContext as ReactionChip;
+            if (chip != null && current != null) { svc.ToggleReaction(current, chip.Msg, chip.Emoji); return; }
             var m = b.DataContext as ChatMessage;
             if (m == null) return;
+            if ((b.Tag as string) == "ack") { svc.ConfirmRead(current, m); return; }
             switch (b.Tag as string)
             {
                 case "copy": CopyMessage(m); break;

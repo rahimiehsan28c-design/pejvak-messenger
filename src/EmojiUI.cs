@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -51,6 +52,9 @@ namespace Hallway
                 Width = 352, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(8), Margin = new Thickness(10),
                 Child = root, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.22 }
             }.Res(Border.BackgroundProperty, "Card").Res(Border.BorderBrushProperty, "Line");
+            // A popup doesn't inherit the window's font, and the system default may not draw these labels: use the app's font.
+            card.SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
+            card.SetResourceReference(TextElement.ForegroundProperty, "Text");
             emojiPopup = new Popup
             {
                 Child = card, PlacementTarget = anchor, Placement = PlacementMode.Top, StaysOpen = false, AllowsTransparency = true,

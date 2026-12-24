@@ -47,6 +47,15 @@ namespace Hallway
         internal bool Capturing;
         internal volatile bool Stopped;
         internal readonly List<TcpClient> Clients = new List<TcpClient>();
+
+        /// Remote control: the viewer allowed to use my mouse and keyboard right now (null = nobody).
+        volatile string controlledBy;
+        public string ControlledBy { get { return controlledBy; } internal set { controlledBy = value; } }
+        public string ControlledByName;
+        /// Peer ids watching right now.
+        internal readonly HashSet<string> ViewerIds = new HashSet<string>();
+        /// Messages waiting to go to each viewer (e.g. clipboard text), sent by that viewer's stream loop.
+        internal readonly Dictionary<string, Queue<Dictionary<string, object>>> Outboxes = new Dictionary<string, Queue<Dictionary<string, object>>>();
     }
 
     public partial class ChatService
@@ -132,6 +141,7 @@ namespace Hallway
             if (s == null) return;
             share = null;
             s.Stopped = true;
+            if (s.ControlledBy != null) { s.ControlledBy = null; ReleaseHeld(); }
             lock (s.Gate)
             {
                 foreach (var cl in s.Clients) { try { cl.Close(); } catch { } }
@@ -189,25 +199,41 @@ namespace Hallway
                 stream.WriteTimeout = 15000;
                 NetCore.SendReady(stream);
                 bool startCapture = false;
+                var outbox = new Queue<Dictionary<string, object>>();
                 lock (share0.Gate)
                 {
                     share0.Clients.Add(client);
                     share0.Viewers++;
+                    share0.ViewerIds.Add(viewer.Id);
+                    share0.Outboxes[viewer.Id] = outbox;
                     if (!share0.Capturing) { share0.Capturing = true; startCapture = true; }
                 }
                 if (startCapture) new Thread(() => CaptureLoop(share0)) { IsBackground = true, Name = "screen-capture" }.Start();
+                // Their mouse, keys and clipboard come back on the same connection (used only while they're allowed control).
+                new Thread(() => InputLoop(stream, share0, viewer)) { IsBackground = true, Name = "screen-input" }.Start();
 
                 int seen = 0;
+                var lastClipCheck = DateTime.MinValue;
                 while (!share0.Stopped)
                 {
                     byte[] img = null;
+                    var messages = new List<Dictionary<string, object>>();
+                    bool controlling = share0.ControlledBy == viewer.Id;
                     lock (share0.Gate)
                     {
-                        if (share0.Seq == seen && !share0.Stopped) Monitor.Wait(share0.Gate, 2000);
+                        if (share0.Seq == seen && outbox.Count == 0 && !share0.Stopped) Monitor.Wait(share0.Gate, controlling ? 500 : 2000);
                         if (share0.Seq != seen) { img = share0.Latest; seen = share0.Seq; }
+                        while (outbox.Count > 0) messages.Add(outbox.Dequeue());
                     }
                     if (share0.Stopped) break;
-                    NetCore.WriteImage(stream, img); // null = keep-alive
+                    if (controlling && (DateTime.UtcNow - lastClipCheck).TotalMilliseconds >= 700)
+                    {
+                        lastClipCheck = DateTime.UtcNow;
+                        var clip = ClipboardChanged(viewer.Id);
+                        if (clip != null) messages.Add(new Dictionary<string, object> { { "t", "clip" }, { "s", clip } });
+                    }
+                    foreach (var m in messages) NetCore.WriteStreamMessage(stream, m);
+                    if (img != null || messages.Count == 0) NetCore.WriteImage(stream, img); // null = keep-alive
                 }
             }
             catch (Exception ex) { if (!share0.Stopped) L("screen viewer left: " + ex.Message); }
@@ -217,10 +243,13 @@ namespace Hallway
                 {
                     share0.Clients.Remove(client);
                     share0.Viewers--;
+                    share0.ViewerIds.Remove(viewer.Id);
+                    share0.Outboxes.Remove(viewer.Id);
                     Monitor.PulseAll(share0.Gate);
                 }
                 Post(() =>
                 {
+                    if (share0.ControlledBy == viewer.Id) EndControl(share0, viewer.Name + " stopped watching, so they no longer control your screen");
                     share0.ViewerNames.Remove(viewer.Name);
                     if (!share0.Stopped) UpdateViewers(share0); else RaiseShareChanged();
                 });
@@ -272,7 +301,13 @@ namespace Hallway
 
         /// Watches a live share. onFrame gets each JPEG on a background thread; onEnd(reason) is called on the UI thread.
         /// Cancel the returned token source to stop watching.
-        public CancellationTokenSource WatchScreen(ChatMessage m, Action<byte[]> onFrame, Action<string> onEnd)
+        public ScreenWatch WatchScreen(ChatMessage m, Action<byte[]> onFrame, Action<string> onEnd)
+        {
+            return WatchScreen(m, onFrame, onEnd, null);
+        }
+
+        /// onMessage gets messages from the sharer (clipboard text while you control their screen), on the UI thread.
+        public ScreenWatch WatchScreen(ChatMessage m, Action<byte[]> onFrame, Action<string> onEnd, Action<Dictionary<string, object>> onMessage)
         {
             Peer p;
             if (m == null || !m.ScreenLive || Net == null || !peers.TryGetValue(m.FromId ?? "", out p) || p.Address == null)
@@ -280,7 +315,8 @@ namespace Hallway
                 onEnd("This screen share has ended.");
                 return null;
             }
-            var cts = new CancellationTokenSource();
+            var watch = new ScreenWatch();
+            var cts = watch.Cts;
             var net = Net;
             var addr = p.Address;
             int port = p.Port;
@@ -301,11 +337,14 @@ namespace Hallway
                         {
                             var s = c.GetStream();
                             s.ReadTimeout = 15000;
+                            watch.Stream = s;
                             while (!cts.IsCancellationRequested)
                             {
-                                var img = NetCore.ReadImage(s);
+                                Dictionary<string, object> msg;
+                                var img = NetCore.ReadStreamItem(s, out msg);
                                 if (img == null) { reason = name + " stopped sharing."; break; }
-                                if (img.Length > 0) onFrame(img);
+                                if (msg != null) { if (onMessage != null) { var copy = msg; Post(() => onMessage(copy)); } }
+                                else if (img.Length > 0) onFrame(img);
                             }
                         }
                     }
@@ -321,7 +360,7 @@ namespace Hallway
                     onEnd(reason ?? "The screen share ended.");
                 });
             }) { IsBackground = true, Name = "screen-view" }.Start();
-            return cts;
+            return watch;
         }
 
         void EndLive(string sid)

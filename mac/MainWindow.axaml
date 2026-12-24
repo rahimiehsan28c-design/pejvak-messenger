@@ -69,6 +69,14 @@
     <Style Selector="TextBlock.sub.typing">
       <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
     </Style>
+    <Style Selector="Border.chip">
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+    </Style>
+    <Style Selector="Border.chip.mine">
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+    </Style>
     <Style Selector="TextBlock.sub.blocked">
       <Setter Property="Foreground" Value="{DynamicResource Danger}"/>
     </Style>
@@ -171,6 +179,37 @@
                     <Button Classes="secondary small" Content="Stop sharing" Tag="stopshare" IsVisible="{Binding CanStopShare}"/>
                   </WrapPanel>
                 </Grid>
+                <!-- must-read announcement: receivers confirm, the sender sees who has -->
+                <Border Margin="0,8,0,2" Padding="10,7" CornerRadius="8" Background="{DynamicResource AccentSoft}" IsVisible="{Binding IsMustRead}">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="primary small" Content="Got it" Tag="ack" Margin="10,0,0,0" IsVisible="{Binding NeedsAck}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <local:Icon Kind="megaphone" Width="14" Height="14" Foreground="{DynamicResource Accent}"/>
+                      <TextBlock Text="{Binding MustReadBanner}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text}"/>
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <TextBlock Text="✓ You confirmed you've read this" FontSize="12" Foreground="{DynamicResource SubText}" Margin="0,2,0,0" IsVisible="{Binding AckedByMe}"/>
+                <TextBlock Text="{Binding AckText}" ToolTip.Tip="{Binding AckTip}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                           Margin="0,2,0,0" IsVisible="{Binding ShowAckStatus}"/>
+                <!-- reactions: click one to add or remove yours -->
+                <ItemsControl ItemsSource="{Binding Reactions}" Margin="0,6,0,0" IsVisible="{Binding HasReactions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="quote" Tag="react" ToolTip.Tip="{Binding Tip}" Margin="0,0,5,2">
+                        <Border Classes="chip" Classes.mine="{Binding Mine}" CornerRadius="10" BorderThickness="1" Padding="7,2">
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="{Binding Emoji}" FontFamily="Apple Color Emoji, Noto Color Emoji, Segoe UI Emoji" FontSize="14"/>
+                            <TextBlock Text="{Binding CountText}" FontSize="12" VerticalAlignment="Center"/>
+                          </StackPanel>
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <DockPanel Margin="0,3,0,0" LastChildFill="False">
                   <TextBlock Classes="foot" Classes.failed="{Binding IsFailed}" DockPanel.Dock="Right" Text="{Binding Footer}"
                              FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" ToolTip.Tip="{Binding SeenTip}"/>
@@ -383,6 +422,9 @@
               <Button x:Name="SelDelete" Classes="plain" Padding="10,6">
                 <StackPanel Orientation="Horizontal" Spacing="7"><local:Icon Kind="trash" Width="15" Height="15" Foreground="{DynamicResource Danger}" VerticalAlignment="Center"/><TextBlock Text="Delete" Foreground="{DynamicResource Danger}" VerticalAlignment="Center"/></StackPanel>
               </Button>
+              <Button x:Name="SelDeleteAll" Classes="plain" Padding="10,6" IsVisible="False" ToolTip.Tip="Delete your selected messages for everyone in the chat">
+                <StackPanel Orientation="Horizontal" Spacing="7"><local:Icon Kind="trash" Width="15" Height="15" Foreground="{DynamicResource Danger}" VerticalAlignment="Center"/><TextBlock Text="Delete for everyone" Foreground="{DynamicResource Danger}" VerticalAlignment="Center"/></StackPanel>
+              </Button>
             </StackPanel>
             <Button x:Name="SelCancel" Classes="icon" ToolTip.Tip="Cancel (Esc)" VerticalAlignment="Center">
               <local:Icon Kind="x" Width="15" Height="15"/>
@@ -461,6 +503,10 @@
             </Button>
             <Button x:Name="EmojiButton" DockPanel.Dock="Right" Classes="icon" VerticalAlignment="Bottom" ToolTip.Tip="Emoji" Margin="0,0,4,0">
               <local:Icon Kind="smile" Width="18" Height="18"/>
+            </Button>
+            <Button x:Name="MustReadButton" DockPanel.Dock="Right" Classes="icon" VerticalAlignment="Bottom" Margin="0,0,2,0" IsVisible="False"
+                    ToolTip.Tip="Send as a must-read announcement: everyone confirms they've read it, and you see who has">
+              <local:Icon x:Name="MustReadIcon" Kind="megaphone" Width="18" Height="18"/>
             </Button>
             <Panel Margin="8,0">
               <TextBox x:Name="Composer" Classes="bare" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="150" MinHeight="34"

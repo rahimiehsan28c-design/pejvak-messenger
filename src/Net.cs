@@ -573,6 +573,45 @@ namespace Hallway
             s.Flush();
         }
 
+        /// A small JSON message on the screen stream (e.g. clipboard text), sent with a negative length so it
+        /// can't be mistaken for a picture.
+        public static void WriteStreamMessage(Stream s, Dictionary<string, object> m)
+        {
+            var body = Encoding.UTF8.GetBytes(Json.Write(m));
+            if (body.Length > MaxFrame) return;
+            var buf = new byte[4 + body.Length];
+            BitConverter.GetBytes(-body.Length).CopyTo(buf, 0);
+            body.CopyTo(buf, 4);
+            s.Write(buf, 0, buf.Length);
+            s.Flush();
+        }
+
+        /// Next item on the screen stream: a picture (message = null), a message, an empty keep-alive, or null at the end.
+        public static byte[] ReadStreamItem(Stream s, out Dictionary<string, object> message)
+        {
+            message = null;
+            var hdr = ReadExact(s, 4);
+            if (hdr == null) return null;
+            int len = BitConverter.ToInt32(hdr, 0);
+            if (len < 0)
+            {
+                if (-len > MaxFrame) throw new IOException("Bad message length");
+                var body = ReadExact(s, -len);
+                if (body == null) throw new IOException("Connection closed mid-message");
+                message = Json.Read(Encoding.UTF8.GetString(body));
+                return new byte[0];
+            }
+            if (len > MaxImage) throw new IOException("Bad image length");
+            if (len == 0) return new byte[0];
+            var img = ReadExact(s, len);
+            if (img == null) throw new IOException("Connection closed mid-image");
+            return img;
+        }
+
+        /// Viewer → sharer messages (mouse, keys, clipboard) use ordinary frames.
+        public static void WriteMessage(Stream s, Dictionary<string, object> m) { WriteFrame(s, m); }
+        public static Dictionary<string, object> ReadMessage(Stream s) { return ReadFrame(s); }
+
         /// Next image (empty for a keep-alive), or null when the sharer closed the stream.
         public static byte[] ReadImage(Stream s)
         {

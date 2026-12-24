@@ -52,6 +52,15 @@ Pejvak Messenger on the office network finds each other automatically, whether t
   for your screen (they aren't told). Their posts in groups and Everyone still show. *Unblock* the same way
 - **Delete for everyone:** right-click your own message → *Delete for everyone…*. Everyone in the chat sees
   "This message was deleted" instead (people offline get it when they're back; in Everyone only those online)
+- **Reactions** (1.9): right-click a message and pick 👍 ❤️ 😂 😮 😢 🙏 from the row at the top. Reactions show under the
+  message with a count (hover for names); click one to add or remove yours
+- **Edit** your own messages: right-click → *Edit* (or press ↑ in an empty message box for your last one). Everyone
+  sees the new text marked "edited"
+- **Files in groups, channels and Everyone:** each person online gets the file offer and downloads it from you;
+  your message shows how many have. (Like one-to-one files, you need to be online while they download)
+- **Must-read announcements:** in a group, channel or Everyone, click the megaphone next to the emoji button before
+  sending. Everyone gets a pop-up with **Got it**; you see "Read by 3 of 8" under the message (hover for who has
+  and who hasn't)
 - **Versions:** the chat header shows which version each colleague runs (e.g. v1.7.0 · Mac), handy when rolling out updates
 - **Screen sharing** (🖥 at the top of a chat): *Share my screen* with a person, a group or Everyone. They get a
   *Watch* button that opens your screen in a window (fit or actual size, full screen with F11). You can also
@@ -60,6 +69,13 @@ Pejvak Messenger on the office network finds each other automatically, whether t
   that bar. Only the people in that chat can watch. Settings → *Screen sharing* chooses the monitor (or ask each time,
   with live previews), smoothness (4, 8 or 15 frames a second), picture quality, whether to show the mouse pointer,
   and whether colleagues may ask. Nothing is captured while nobody is watching, and unchanged screens aren't re-sent
+- **Remote control** (version 1.8): while watching a screen, click **Request control**. The person sharing is asked
+  every time and decides. Once allowed, your mouse (left, right, middle, wheel), keyboard and copied text work on
+  their computer, and text copied there arrives in your clipboard. Their sharing bar says who's in control and has
+  **Take back control**; stopping sharing ends it too, and any keys you were holding are released. Requests are
+  declined automatically while they're Busy. Windows PCs can be controlled (from Windows, Mac or Linux); Macs and
+  Linux PCs can control others but can't be controlled yet. On a Mac, ⌘ works as Ctrl on the Windows PC.
+  Windows doesn't allow any program to press Ctrl+Alt+Del or type into programs running as administrator
 - Messages to someone who's offline are queued and delivered when they come back (kept for 7 days)
 - "Delivered" receipts, typing indicators, desktop notifications, unread badges, auto-away after 10 minutes idle
 - File transfer by drag-and-drop, paste or the 📎 button, with image previews. The receiver accepts or declines

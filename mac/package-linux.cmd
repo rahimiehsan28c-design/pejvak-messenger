@@ -7,7 +7,7 @@ setlocal
 cd /d "%~dp0"
 set "DOTNET=dotnet"
 if exist "%LOCALAPPDATA%\Microsoft\dotnet-sdk\dotnet.exe" set "DOTNET=%LOCALAPPDATA%\Microsoft\dotnet-sdk\dotnet.exe"
-set VERSION=1.7.0
+set VERSION=1.9.0
 rem Not called OUTDIR: MSBuild would take that as its own output folder.
 set "PKGDIR=%~dp0..\out\linux"
 

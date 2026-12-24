@@ -25,7 +25,7 @@ namespace Hallway
 
         /// Messages shown when a chat opens (kept small so switching chats is quick), and how many more
         /// "Show earlier messages" adds each time.
-        public const int FirstPage = 60;
+        public const int FirstPage = 30;
         public const int PageSize = 100;
 
         /// Network ports; tests use their own so they never reach a real Hallway on this network.
@@ -92,6 +92,7 @@ namespace Hallway
         public void Load()
         {
             Settings = Store.LoadSettings();
+            ChatMessage.SelfId = Settings.Id;
             Everyone = new Conversation { Id = "everyone", Kind = ConvKind.Everyone };
             AddConv(Everyone);
             Saved = new Conversation { Id = "saved", Kind = ConvKind.Saved };
@@ -648,6 +649,12 @@ namespace Hallway
                 case "seen": OnSeen(p, f); break;
                 case "pin": OnPin(p, f); break;
                 case "unsend": OnUnsend(p, f); break;
+                case "controlask": OnControlAsk(p, f); break;
+                case "controlanswer": OnControlAnswer(p, f); break;
+                case "controlstop": OnControlStop(p, f); break;
+                case "react": OnReact(p, f); break;
+                case "edit": OnEdit(p, f); break;
+                case "ack": OnAck(p, f); break;
                 case "screen": OnScreen(p, f); break;
                 case "screenend": OnScreenEnd(p, f); break;
                 case "screenask": OnScreenAsk(p); break;
@@ -691,7 +698,9 @@ namespace Hallway
             var mentions = Json.List(f, "mentions");
             m.MentionsMe = c.Kind != ConvKind.Person &&
                            ((mentions != null && mentions.Cast<object>().Any(o => (o as string) == MyId)) || NameMentioned(text));
+            m.MustRead = Json.Bool(f, "must") && c.Kind != ConvKind.Person;
             AddIncoming(c, m);
+            if (m.MustRead) { var h = MustReadArrived; if (h != null) h(c, m); }
         }
 
         static void ReadReply(Dictionary<string, object> f, ChatMessage m)
@@ -991,6 +1000,7 @@ namespace Hallway
                 var m = ChatMessage.FromDict(d);
                 if (m == null) continue;
                 if (m.Kind == "text" && m.State == "sending") m.State = "failed";
+                if (m.Kind == "file" && m.FileState == "shared") m.FileState = "done"; // after a restart it isn't offered any more
                 if (m.Kind == "file" && (m.FileState == "offered" || m.FileState == "waiting" || m.FileState == "accepted" || m.FileState == "transferring" || m.FileState == "preparing"))
                     m.FileState = "expired";
                 m.ConvId = c.Id;
@@ -1155,7 +1165,7 @@ namespace Hallway
         public void SendText(Conversation c, string text) { SendText(c, text, null, null, null); }
 
         /// Sends a message, optionally as a reply, with @mentioned person ids, or as a forward.
-        public ChatMessage SendText(Conversation c, string text, ChatMessage replyTo, List<string> mentions, string forwardedFrom)
+        public ChatMessage SendText(Conversation c, string text, ChatMessage replyTo, List<string> mentions, string forwardedFrom, bool mustRead = false)
         {
             text = (text ?? "").Trim();
             if (c == null || text.Length == 0 || !c.CanPost) return null;
@@ -1172,11 +1182,13 @@ namespace Hallway
                 m.ReplyName = replyTo.Mine ? Settings.Name : replyTo.FromName;
                 m.ReplyText = SnippetOf(replyTo);
             }
+            if (mustRead && CanSendMustRead(c)) { m.MustRead = true; SetAudience(c, m); }
             AddMessage(c, m);
             if (c.Kind == ConvKind.Saved) return m;
             var frame = new Dictionary<string, object> { { "t", "msg" }, { "id", m.Id }, { "text", text }, { "ts", Util.UnixMs(DateTime.UtcNow) } };
             if (m.HasReply) frame["reply"] = new Dictionary<string, object> { { "id", m.ReplyId }, { "name", m.ReplyName }, { "text", m.ReplyText } };
             if (mentions != null && mentions.Count > 0) frame["mentions"] = mentions.Distinct().ToList();
+            if (m.MustRead) frame["must"] = true;
             if (m.HasForward) frame["fwd"] = forwardedFrom;
             Decorate(c, frame);
             Deliver(c, m, frame);
@@ -1763,9 +1775,8 @@ namespace Hallway
                 AddMessage(c, m);
                 return m;
             }
-            m.PeerId = c.Peer.Id;
-            m.PeerName = c.Peer.Name;
-            m.FileState = "waiting";
+            if (c.Kind == ConvKind.Person) { m.PeerId = c.Peer.Id; m.PeerName = c.Peer.Name; m.FileState = "waiting"; }
+            else m.FileState = "shared"; // offered to everyone in the chat; each person downloads it from me
             AddMessage(c, m);
             OfferFile(c, m);
             return m;
@@ -1787,8 +1798,7 @@ namespace Hallway
                 AddMessage(c, m);
                 return m;
             }
-            m.PeerId = c.Peer.Id;
-            m.PeerName = c.Peer.Name;
+            if (c.Kind == ConvKind.Person) { m.PeerId = c.Peer.Id; m.PeerName = c.Peer.Name; }
             m.FileState = "preparing";
             AddMessage(c, m);
             var tempDir = Path.Combine(Path.GetTempPath(), "PejvakMessenger", Util.NewId());
@@ -1811,7 +1821,7 @@ namespace Hallway
                 m.FileSize = t.Result;
                 m.UploadPath = zip;
                 Store.AppendHistory(c.Id, new Dictionary<string, object> { { "upd", m.Id }, { "size", m.FileSize } });
-                m.FileState = "waiting";
+                m.FileState = c.Kind == ConvKind.Person ? "waiting" : "shared";
                 OfferFile(c, m);
             }));
             return m;
@@ -1823,6 +1833,13 @@ namespace Hallway
             var frame = new Dictionary<string, object> { { "t", "fileoffer" }, { "id", m.Id }, { "xfer", m.XferId }, { "file", m.FileName }, { "size", m.FileSize } };
             if (m.IsFolder) frame["folder"] = true;
             if (m.HasForward) frame["fwd"] = m.Forwarded;
+            if (c.Kind != ConvKind.Person)
+            {
+                groupFiles[m.XferId] = new KeyValuePair<Conversation, ChatMessage>(c, m);
+                Decorate(c, frame);
+                foreach (var id in Targets(c)) Send(id, frame, null);
+                return;
+            }
             Send(c.Peer.Id, frame, ok =>
             {
                 if (!ok && m.FileState == "waiting") SetFileState(m, "failed", c.Peer.Name + " is offline");
@@ -1865,7 +1882,15 @@ namespace Hallway
             if (!Util.ValidId(id) || !Util.ValidId(xfer) || !MarkSeen(id)) return;
             long size = Json.Long(f, "size", -1);
             if (size < 0) return;
-            var c = PersonConv(p);
+            // One-to-one, or shared in a group, channel or Everyone.
+            Conversation c;
+            var g = Json.Obj(f, "group");
+            var ch = Json.Obj(f, "channel");
+            if (ch != null) c = ChannelFromInfo(ch, p);
+            else if (g != null) c = GroupFromInfo(g, p);
+            else if (Json.Bool(f, "everyone")) c = Everyone;
+            else c = PersonConv(p);
+            if (c == null) return;
             c.Typing = null;
             var m = new ChatMessage
             {
@@ -1931,6 +1956,7 @@ namespace Hallway
         public void CancelFile(ChatMessage m)
         {
             if (m == null) return;
+            if (m.Mine && groupFiles.ContainsKey(m.XferId ?? "")) { StopGroupFile(m); return; }
             if (!m.Mine && m.FileState == "offered") { DeclineFile(m); return; }
             if (!m.CanCancel) return;
             if (m.FileState == "preparing") { SetFileState(m, "cancelled"); return; } // still zipping; nothing sent yet
@@ -1949,6 +1975,8 @@ namespace Hallway
 
         void OnFileResp(Peer p, Dictionary<string, object> f)
         {
+            KeyValuePair<Conversation, ChatMessage> shared;
+            if (groupFiles.TryGetValue(Json.Str(f, "xfer") ?? "", out shared)) { OnGroupFileResp(p, f, shared.Key, shared.Value); return; }
             ChatMessage m;
             if (!outgoingFiles.TryGetValue(Json.Str(f, "xfer") ?? "", out m) || m.PeerId != p.Id || m.FileState != "waiting") return;
             if (!Json.Bool(f, "accept")) { SetFileState(m, "declined"); return; }

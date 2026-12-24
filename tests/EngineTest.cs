@@ -71,6 +71,21 @@ class Node
     public bool Sees(string id) { return Run(() => Svc.KnownPeers.Any(p => p.Id == id && p.Online)); }
 }
 
+/// Records what a remote controller does instead of moving the real mouse.
+class FakeInput : IScreenInput
+{
+    public readonly List<string> Log = new List<string>();
+    public string Clip = "";
+    public void Mouse(int monitor, double x, double y, string action, int button, int delta)
+    {
+        lock (Log) Log.Add("mouse " + action + " " + monitor + " " + x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "," + y.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " b" + button);
+    }
+    public void Key(int vk, bool down) { lock (Log) Log.Add("key " + vk + (down ? " down" : " up")); }
+    public string GetClipboardText() { return Clip; }
+    public void SetClipboardText(string text) { Clip = text; lock (Log) Log.Add("clip " + text); }
+    public bool Has(string s) { lock (Log) return Log.Contains(s); }
+}
+
 /// Two pretend monitors whose picture changes every capture.
 class FakeScreen : IScreenCapture
 {
@@ -303,6 +318,54 @@ static class Program
               "While Alice is Busy, requests are declined automatically");
         a.Do(() => a.Svc.SetStatus("available"));
 
+        Console.WriteLine("Remote control");
+        var input = new FakeInput();
+        a.Do(() => a.Svc.ScreenInput = input);
+        var rshare = a.Run(() => a.Svc.StartShare(aToB, 1));
+        ChatMessage rcard = null;
+        Check(WaitUntil(() => (rcard = b.Run(() => b.Svc.FindConversation(aId).Messages.LastOrDefault(m => m.IsScreen && m.ScreenLive))) != null, 3000), "Alice shares her screen again");
+        var fromAlice = new List<string>();
+        ScreenWatch rwatch = b.Run(() => b.Svc.WatchScreen(rcard, img => { }, r => { }, m => { lock (fromAlice) fromAlice.Add(Json.Str(m, "s")); }));
+        Check(WaitUntil(() => a.Run(() => rshare.Msg.ScreenStatus) == "Bob is watching", 4000), "Bob is watching");
+        rwatch.Key(65, true);
+        Thread.Sleep(600);
+        Check(!input.Has("key 65 down"), "Before Alice allows it, Bob's keys do nothing on her computer");
+        Peer asker = null;
+        a.Do(() => a.Svc.ControlAsked += p => asker = p);
+        string answer = null;
+        b.Do(() => b.Svc.ControlAnswered += (sid, ok, why) => answer = ok ? "ok" : why);
+        b.Do(() => b.Svc.AskControl(rcard));
+        Check(WaitUntil(() => asker != null && asker.Id == bId, 3000), "Bob asks for control; Alice is asked");
+        a.Do(() => a.Svc.AnswerControl(asker, true));
+        Check(WaitUntil(() => answer == "ok", 3000) && a.Run(() => rshare.ControlledBy) == bId, "Alice allows it; Bob is told");
+        rwatch.Mouse(0.5, 0.25, "move", 0, 0);
+        rwatch.Mouse(0.5, 0.25, "down", 1, 0);
+        rwatch.Mouse(0.5, 0.25, "up", 1, 0);
+        rwatch.Key(0x11, true);
+        rwatch.Clipboard("copied on Bob's PC");
+        Check(WaitUntil(() => input.Has("mouse move 1 0.5,0.25 b0") && input.Has("mouse down 1 0.5,0.25 b1") && input.Has("mouse up 1 0.5,0.25 b1"), 3000),
+              "Bob's mouse lands at the same spot on the shared screen (Screen 2), right-click included");
+        Check(WaitUntil(() => input.Has("key 17 down") && input.Clip == "copied on Bob's PC", 3000), "His keys and copied text reach Alice's computer");
+        input.Clip = "copied on Alice's PC";
+        Check(WaitUntil(() => { lock (fromAlice) return fromAlice.Contains("copied on Alice's PC"); }, 4000), "Text Alice copies reaches Bob");
+        a.Do(() => a.Svc.TakeBackControl());
+        Check(WaitUntil(() => answer == "revoked", 3000) && a.Run(() => rshare.ControlledBy) == null, "Alice takes back control; Bob is told");
+        Check(input.Has("key 17 up"), "…and the Ctrl key Bob was holding is released, so it doesn't stay stuck");
+        int before = 0;
+        lock (input.Log) before = input.Log.Count;
+        rwatch.Key(66, true);
+        Thread.Sleep(600);
+        Check(!input.Has("key 66 down"), "After that, his keys do nothing again");
+        a.Do(() => a.Svc.SetStatus("busy"));
+        answer = null;
+        b.Do(() => b.Svc.AskControl(rcard));
+        Thread.Sleep(11000); // asking again is limited to once every 10 s
+        b.Do(() => b.Svc.AskControl(rcard));
+        Check(WaitUntil(() => answer == "busy", 4000), "While Alice is Busy, requests are declined automatically");
+        a.Do(() => a.Svc.SetStatus("available"));
+        rwatch.Cancel();
+        a.Do(() => a.Svc.StopShare());
+
         Console.WriteLine("Reply, forward, @mentions");
         var bobConv = b.Conv(aId);
         var orig = b.Run(() => bobConv.Messages.First(m => m.Text == "Hi Bob! 👋 Lunch at 12?"));
@@ -520,6 +583,43 @@ static class Program
               "A pinned chat stays at the top of the list");
         a.Do(() => a.Svc.SetPinned(a.Svc.Saved, false));
         Check(a.Run(() => !a.Svc.Saved.IsPinned && (a.Svc.Settings.PinnedChats == null || a.Svc.Settings.PinnedChats.Count == 0)), "…and can be unpinned");
+
+        Console.WriteLine("Reactions, edits, must-read announcements, files in groups");
+        var lunch = a.Run(() => a.Svc.SendText(aToB, "Lunch at 1?", null, null, null));
+        ChatMessage bobLunch = null;
+        Check(WaitUntil(() => (bobLunch = b2.Run(() => bobA.Messages.FirstOrDefault(m => m.Id == lunch.Id))) != null, 5000), "Bob gets \"Lunch at 1?\"");
+        b2.Do(() => b2.Svc.ToggleReaction(bobA, bobLunch, "👍"));
+        Check(WaitUntil(() => a.Run(() => lunch.Reactions.Any(r => r.Emoji == "👍" && r.Count == 1 && r.Names.Contains("Bob"))), 4000), "Bob reacts 👍; Alice sees it with his name");
+        Check(b2.Run(() => bobLunch.Reactions.Single().Mine), "…and on Bob's side the chip is marked as his");
+        b2.Do(() => b2.Svc.ToggleReaction(bobA, bobLunch, "👍"));
+        Check(WaitUntil(() => a.Run(() => !lunch.HasReactions), 4000), "Clicking it again takes the reaction away for both");
+        Check(!b2.Run(() => b2.Svc.CanEdit(bobA, bobLunch)) && a.Run(() => a.Svc.CanEdit(aToB, lunch)), "Only the sender can edit a message");
+        a.Do(() => a.Svc.EditMessage(aToB, lunch, "Lunch at 1:30?"));
+        Check(WaitUntil(() => b2.Run(() => bobLunch.Text == "Lunch at 1:30?" && bobLunch.Edited && bobLunch.Footer.Contains("edited")), 4000),
+              "Alice edits it: Bob sees the new text, marked \"edited\"");
+        Check(b2.Run(() => bobA.Preview) == "Lunch at 1:30?", "…and the chat list preview updates");
+
+        var cGrpConv = c.Conv(gid);
+        ChatMessage arrived = null;
+        c.Do(() => c.Svc.MustReadArrived += (cv, m) => arrived = m);
+        var drill = a.Run(() => a.Svc.SendText(grp, "Fire drill Friday at 10", null, null, null, true));
+        Check(a.Run(() => drill.MustRead && drill.AckText == "Read by 0 of 2"), "Alice posts a must-read announcement to the group (read by 0 of 2)");
+        Check(WaitUntil(() => arrived != null && arrived.NeedsAck, 4000), "Cara gets it as an announcement that needs \"Got it\"");
+        c.Do(() => c.Svc.ConfirmRead(cGrpConv, arrived));
+        Check(WaitUntil(() => a.Run(() => drill.AckText) == "Read by 1 of 2", 4000) && a.Run(() => drill.AckTip).Contains("Not yet: Bob"),
+              "Cara confirms: Alice sees \"Read by 1 of 2\", with Bob listed as not yet");
+        Check(c.Run(() => !arrived.NeedsAck && arrived.AckedByMe), "Cara's copy shows she confirmed");
+
+        var shareFile = Path.Combine(root, "agenda.txt");
+        File.WriteAllText(shareFile, "Agenda for the move: boxes, labels, keys.");
+        var gfile = a.Run(() => a.Svc.SendFile(grp, shareFile, null));
+        Check(a.Run(() => gfile.FileState) == "shared", "Alice shares a file in the group");
+        ChatMessage cOffer = null;
+        Check(WaitUntil(() => (cOffer = c.Run(() => cGrpConv.Messages.FirstOrDefault(m => m.IsFile && m.FileName == "agenda.txt"))) != null, 4000), "Cara sees it in the group");
+        c.Do(() => c.Svc.AcceptFile(cOffer));
+        Check(WaitUntil(() => c.Run(() => cOffer.FileState) == "done", 6000) && File.ReadAllText(c.Run(() => cOffer.LocalPath)) == File.ReadAllText(shareFile),
+              "Cara downloads it from Alice, byte for byte");
+        Check(WaitUntil(() => a.Run(() => gfile.Downloads) == 1, 3000) && a.Run(() => gfile.FileStatus).Contains("1 download"), "Alice sees \"Shared · 1 download\"");
 
         Console.WriteLine("Behind a router that rewrites addresses (NAT)");
         // "Far" only listens on 127.0.0.1 but its connections arrive from 127.0.0.3, like a PC on another range

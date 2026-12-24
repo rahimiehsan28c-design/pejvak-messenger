@@ -9,6 +9,67 @@ using System.Runtime.InteropServices;
 
 namespace Hallway
 {
+    /// Remote control on Windows: the controller's mouse and keys go in through SendInput, like a real mouse and
+    /// keyboard. (Windows doesn't let any app press Ctrl+Alt+Del or type into programs running as administrator.)
+    sealed class WinScreenInput : IScreenInput
+    {
+        readonly System.Windows.Threading.Dispatcher ui;
+        public WinScreenInput(System.Windows.Threading.Dispatcher ui) { this.ui = ui; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Explicit)]
+        struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct INPUT { public uint type; public InputUnion u; }
+
+        [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+
+        static void Send(INPUT i) { SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT))); }
+
+        public void Mouse(int monitor, double x, double y, string action, int button, int delta)
+        {
+            if (x >= 0 && y >= 0)
+            {
+                var b = WinScreenCapture.Bounds(monitor);
+                SetCursorPos(b.X + (int)Math.Round(x * (b.Width - 1)), b.Y + (int)Math.Round(y * (b.Height - 1)));
+            }
+            uint flags = 0, data = 0;
+            if (action == "down") flags = button == 1 ? 0x0008u : button == 2 ? 0x0020u : 0x0002u;
+            else if (action == "up") flags = button == 1 ? 0x0010u : button == 2 ? 0x0040u : 0x0004u;
+            else if (action == "wheel") { flags = 0x0800; data = unchecked((uint)delta); }
+            if (flags == 0) return;
+            Send(new INPUT { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, mouseData = data } } });
+        }
+
+        static readonly HashSet<int> Extended = new HashSet<int> { 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90, 0xA3, 0xA5, 0x2C };
+
+        public void Key(int vk, bool down)
+        {
+            uint flags = (down ? 0u : 0x0002u) | (Extended.Contains(vk) ? 0x0001u : 0u);
+            Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = (ushort)MapVirtualKey((uint)vk, 0), dwFlags = flags } } });
+        }
+
+        public string GetClipboardText()
+        {
+            try
+            {
+                return ui.Invoke(() => System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : null,
+                                 System.Windows.Threading.DispatcherPriority.Normal, System.Threading.CancellationToken.None, TimeSpan.FromSeconds(2));
+            }
+            catch { return null; }
+        }
+
+        public void SetClipboardText(string text)
+        {
+            ui.BeginInvoke(new Action(() => { try { System.Windows.Clipboard.SetText(text); } catch { } }));
+        }
+    }
+
     /// Windows screen capture (GDI). The app is per-monitor DPI aware, so bounds are real pixels.
     sealed class WinScreenCapture : IScreenCapture
     {

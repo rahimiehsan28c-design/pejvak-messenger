@@ -276,3 +276,16 @@ namespace Hallway
         }
     }
 }
+
+namespace Hallway
+{
+    /// Binding helper: an emoji string → its colour picture (used for reaction chips).
+    public sealed class EmojiImageConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object value, System.Type targetType, object parameter, System.Globalization.CultureInfo culture)
+        {
+            return ColorEmoji.Get(value as string);
+        }
+        public object ConvertBack(object value, System.Type targetType, object parameter, System.Globalization.CultureInfo culture) { throw new System.NotSupportedException(); }
+    }
+}

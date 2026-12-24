@@ -26,11 +26,30 @@ namespace Hallway
         void InitScreenShare()
         {
             svc.ScreenCapture = new WinScreenCapture();
+            svc.ScreenInput = new WinScreenInput(W.Dispatcher);
             screenButton = Find<Button>("ScreenButton");
             screenButton.Click += (s, e) => ShowScreenMenu();
             svc.ShareChanged += OnShareChanged;
             svc.ScreenAsked += OnScreenAsked;
+            svc.ControlAsked += OnControlAsked;
             svc.PeersChanged += UpdateScreenButton;
+        }
+
+        /// A viewer asks to use my mouse and keyboard: always my decision, every time.
+        void OnControlAsked(Peer p)
+        {
+            if (demo) return;
+            Native.Flash(W);
+            if (svc.Settings.Sounds) Sound.Play();
+            W.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var text = p.Name + " wants to control your screen: your mouse, keyboard and copied text.\n\n" +
+                           "Allow it? You can take back control at any time with the button at the top of your screen, or by stopping sharing.";
+                var owner = W.IsVisible ? W : null;
+                var r = owner != null ? MessageBox.Show(owner, text, Brand.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                                      : MessageBox.Show(text, Brand.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                svc.AnswerControl(p, r == MessageBoxResult.Yes);
+            }), DispatcherPriority.Background);
         }
 
         void UpdateScreenButton()
@@ -278,6 +297,8 @@ namespace Hallway
         readonly Window w;
         readonly TextBlock title, sub;
         readonly int monitor;
+        readonly Button takeBack;
+        readonly bool placeOnScreen;
 
         [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -289,6 +310,8 @@ namespace Hallway
             msg.ScreenLive = true;
             msg.ScreenViewers = "Marcus Webb is watching";
             var s = new ScreenShare { Id = "x", Conv = c, MonitorName = "Screen 1 · 1920 × 1080", Msg = msg };
+            s.ControlledBy = "x";
+            s.ControlledByName = "Marcus Webb";
             var bar = new ShareBar(svc, s, false);
             bar.Update(s);
             ((FrameworkElement)bar.w.Content).UpdateLayout();
@@ -303,6 +326,7 @@ namespace Hallway
         {
             ShareId = s.Id;
             monitor = s.Monitor;
+            placeOnScreen = place;
             w = new Window
             {
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true,
@@ -321,9 +345,19 @@ namespace Hallway
             };
             stop.Template = RoundButton();
             stop.Click += (sn, e) => svc.StopShare();
+            takeBack = new Button
+            {
+                Content = "Take back control", Foreground = Brushes.White, Background = new SolidColorBrush(Color.FromRgb(0xEA, 0x6E, 0x01)),
+                BorderThickness = new Thickness(0), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(16, 0, 0, 0), Cursor = Cursors.Hand,
+                FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+            };
+            takeBack.Template = RoundButton();
+            takeBack.Click += (sn, e) => svc.TakeBackControl();
             var row = new DockPanel();
             DockPanel.SetDock(stop, Dock.Right);
+            DockPanel.SetDock(takeBack, Dock.Right);
             row.Children.Add(stop);
+            row.Children.Add(takeBack);
             row.Children.Add(dot);
             row.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, sub } });
             w.Content = new Border
@@ -371,7 +405,11 @@ namespace Hallway
         {
             var c = s.Conv;
             title.Text = "Sharing " + s.MonitorName + " with " + (c.Kind == ConvKind.Person ? c.Title : c.Kind == ConvKind.Group ? c.Title : "everyone");
-            sub.Text = s.Msg.ScreenStatus;
+            bool controlled = s.ControlledBy != null;
+            sub.Text = controlled ? "🖱 " + s.ControlledByName + " is controlling your mouse and keyboard" : s.Msg.ScreenStatus;
+            sub.Foreground = controlled ? new SolidColorBrush(Color.FromRgb(0xFF, 0xB5, 0x00)) : new SolidColorBrush(Color.FromRgb(0xC8, 0xCB, 0xD2));
+            takeBack.Visibility = controlled ? Visibility.Visible : Visibility.Collapsed;
+            if (placeOnScreen && w.IsLoaded) w.Dispatcher.BeginInvoke(new Action(Place), DispatcherPriority.Background);
         }
 
         public void Close() { w.Close(); }
@@ -388,9 +426,16 @@ namespace Hallway
         readonly ScrollViewer scroller;
         readonly Border overlay;
         readonly TextBlock overlayText;
-        readonly Button fitButton;
-        CancellationTokenSource cts;
+        readonly Button fitButton, controlButton;
+        ScreenWatch watch;
         int pending;
+        // remote control
+        bool controlling, asking;
+        readonly HashSet<int> keysDown = new HashSet<int>();
+        DispatcherTimer clipTimer, toastTimer;
+        string lastClip;
+        int lastMoveTick;
+        readonly Action<string, bool, string> onAnswer;
         bool fit = true, full, ended;
         WindowState before;
 
@@ -418,10 +463,11 @@ namespace Hallway
             };
             fitButton = ToolButton("Actual size", () => SetFit(!fit));
             var fullButton = ToolButton("Full screen", ToggleFull);
+            controlButton = ToolButton("Request control", ToggleControl);
             var tools = new StackPanel
             {
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 10, 12, 0), Opacity = 0.9, Children = { fitButton, fullButton }
+                Margin = new Thickness(0, 10, 12, 0), Opacity = 0.9, Children = { controlButton, fitButton, fullButton }
             };
             var grid = new Grid();
             grid.Children.Add(scroller);
@@ -432,10 +478,179 @@ namespace Hallway
 
             W.KeyDown += (s, e) =>
             {
+                if (controlling) return;
                 if (e.Key == Key.F11 || (e.Key == Key.Escape && full)) { ToggleFull(); e.Handled = true; }
             };
-            image.MouseLeftButtonDown += (s, e) => { if (e.ClickCount == 2) ToggleFull(); };
-            W.Closed += (s, e) => { if (cts != null) cts.Cancel(); };
+            image.MouseLeftButtonDown += (s, e) => { if (!controlling && e.ClickCount == 2) ToggleFull(); };
+
+            // ---- remote control: while allowed, mouse and keys go to their computer
+            image.MouseMove += (s, e) =>
+            {
+                if (!controlling || watch == null) return;
+                if (Environment.TickCount - lastMoveTick < 25) return; // about 40 moves a second is plenty
+                lastMoveTick = Environment.TickCount;
+                var p = Relative(e);
+                watch.Mouse(p.X, p.Y, "move", 0, 0);
+            };
+            image.MouseDown += (s, e) =>
+            {
+                if (!controlling || watch == null) return;
+                image.CaptureMouse();
+                var p = Relative(e);
+                watch.Mouse(p.X, p.Y, "down", Button(e.ChangedButton), 0);
+                e.Handled = true;
+            };
+            image.MouseUp += (s, e) =>
+            {
+                if (!controlling || watch == null) return;
+                var p = Relative(e);
+                watch.Mouse(p.X, p.Y, "up", Button(e.ChangedButton), 0);
+                if (Mouse.LeftButton == MouseButtonState.Released && Mouse.RightButton == MouseButtonState.Released && Mouse.MiddleButton == MouseButtonState.Released)
+                    image.ReleaseMouseCapture();
+                e.Handled = true;
+            };
+            image.MouseWheel += (s, e) =>
+            {
+                if (!controlling || watch == null) return;
+                var p = Relative(e);
+                watch.Mouse(p.X, p.Y, "wheel", 0, e.Delta);
+                e.Handled = true;
+            };
+            W.PreviewKeyDown += (s, e) => { if (controlling) { SendKey(e, true); e.Handled = true; } };
+            W.PreviewKeyUp += (s, e) => { if (controlling) { SendKey(e, false); e.Handled = true; } };
+            W.Deactivated += (s, e) => ReleaseKeys(); // don't leave Alt or Ctrl held down on their computer
+            clipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            clipTimer.Tick += (s, e) => PushClipboard();
+            toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            toastTimer.Tick += (s, e) => { toastTimer.Stop(); if (!ended && image.Source != null) overlay.Visibility = Visibility.Collapsed; };
+            onAnswer = (sid, ok, why) => { if (sid == msg.ScreenId) W.Dispatcher.BeginInvoke(new Action(() => OnAnswer(ok, why))); };
+            svc.ControlAnswered += onAnswer;
+
+            W.Closed += (s, e) =>
+            {
+                svc.ControlAnswered -= onAnswer;
+                if (controlling) { ReleaseKeys(); svc.StopControlling(msg); }
+                clipTimer.Stop();
+                if (watch != null) watch.Cancel();
+            };
+        }
+
+        Point Relative(MouseEventArgs e)
+        {
+            var p = e.GetPosition(image);
+            double w = image.ActualWidth, h = image.ActualHeight;
+            return w > 0 && h > 0 ? new Point(Math.Max(0, Math.Min(1, p.X / w)), Math.Max(0, Math.Min(1, p.Y / h))) : new Point(0.5, 0.5);
+        }
+
+        static int Button(MouseButton b) { return b == MouseButton.Right ? 1 : b == MouseButton.Middle ? 2 : 0; }
+
+        void SendKey(KeyEventArgs e, bool down)
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            int vk = KeyInterop.VirtualKeyFromKey(key);
+            if (vk <= 0 || vk > 254 || watch == null) return;
+            if (down) keysDown.Add(vk); else keysDown.Remove(vk);
+            watch.Key(vk, down);
+        }
+
+        void ReleaseKeys()
+        {
+            if (watch != null) foreach (var vk in keysDown) watch.Key(vk, false);
+            keysDown.Clear();
+        }
+
+        void ToggleControl()
+        {
+            if (ended || watch == null) return;
+            if (controlling)
+            {
+                ReleaseKeys();
+                svc.StopControlling(msg);
+                SetControlling(false);
+                Toast("You stopped controlling " + msg.FromName + "'s screen.");
+                return;
+            }
+            if (asking) return;
+            if (!svc.AskControl(msg)) { Toast("Couldn't reach " + msg.FromName + "."); return; }
+            asking = true;
+            controlButton.Content = "Waiting for " + msg.FromName + "…";
+            var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+            timeout.Tick += (s, e) =>
+            {
+                timeout.Stop();
+                if (!asking) return;
+                asking = false;
+                controlButton.Content = "Request control";
+                Toast(msg.FromName + " didn't answer. (Their app may be older than version 1.9.)");
+            };
+            timeout.Start();
+        }
+
+        void OnAnswer(bool ok, string why)
+        {
+            asking = false;
+            if (ok)
+            {
+                SetControlling(true);
+                Toast("You're controlling " + msg.FromName + "'s screen. Their copied text and yours are shared.");
+                return;
+            }
+            bool was = controlling;
+            SetControlling(false);
+            switch (why)
+            {
+                case "revoked": Toast(was ? msg.FromName + " took back control." : msg.FromName + " ended remote control."); break;
+                case "busy": Toast(msg.FromName + " is Busy and can't be controlled right now."); break;
+                case "unsupported": Toast(msg.FromName + "'s computer can't be controlled remotely (only Windows can, for now)."); break;
+                default: Toast(msg.FromName + " said no."); break;
+            }
+        }
+
+        void SetControlling(bool on)
+        {
+            controlling = on;
+            controlButton.Content = on ? "Stop control" : "Request control";
+            controlButton.Background = on ? new SolidColorBrush(Color.FromRgb(0xEA, 0x6E, 0x01)) : new SolidColorBrush(Color.FromArgb(0xCC, 0x2A, 0x2C, 0x31));
+            image.Cursor = on ? Cursors.Cross : null;
+            if (on)
+            {
+                lastClip = null;
+                PushClipboard(); // what you copied before is ready to paste over there
+                clipTimer.Start();
+                W.Activate();
+            }
+            else { clipTimer.Stop(); keysDown.Clear(); }
+        }
+
+        void PushClipboard()
+        {
+            if (!controlling || watch == null) return;
+            try
+            {
+                if (!Clipboard.ContainsText()) return;
+                var text = Clipboard.GetText();
+                if (text == lastClip) return;
+                lastClip = text;
+                watch.Clipboard(text);
+            }
+            catch { }
+        }
+
+        void OnMessage(Dictionary<string, object> m)
+        {
+            if (!controlling || Json.Str(m, "t") != "clip") return;
+            var text = Json.Str(m, "s");
+            if (text == null) return;
+            lastClip = text;
+            try { Clipboard.SetText(text); } catch { }
+        }
+
+        void Toast(string text)
+        {
+            if (ended) return;
+            ShowStatus(text);
+            toastTimer.Stop();
+            toastTimer.Start();
         }
 
         static Button ToolButton(string text, Action click)
@@ -479,7 +694,7 @@ namespace Hallway
         public void Start()
         {
             W.Show();
-            cts = svc.WatchScreen(msg, OnFrame, OnEnd);
+            watch = svc.WatchScreen(msg, OnFrame, OnEnd, OnMessage);
         }
 
         void ShowStatus(string text)
@@ -508,6 +723,8 @@ namespace Hallway
         void OnEnd(string reason)
         {
             ended = true;
+            if (controlling) SetControlling(false);
+            controlButton.Visibility = Visibility.Collapsed;
             image.Opacity = 0.35;
             ShowStatus(reason);
         }
