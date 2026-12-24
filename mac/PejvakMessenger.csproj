@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Pejvak Messenger for macOS (Avalonia). It also runs on Windows, which is how it's tested without a Mac.
+    The messaging engine is shared with the Windows app: the files in ..\src are compiled in unchanged.
+    Build a Mac app:  see package-mac.cmd
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>PejvakMessenger</AssemblyName>
+    <RootNamespace>Hallway</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
+    <Version>1.7.0</Version>
+    <Product>Pejvak Messenger</Product>
+    <Company>Pejvak</Company>
+    <Copyright>Copyright © 2026 Pejvak</Copyright>
+    <AssemblyTitle>Pejvak Messenger</AssemblyTitle>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Ad-hoc code signature on the Mac launcher, so it runs on Apple Silicon. -->
+    <EnableMacOSCodeSign>true</EnableMacOSCodeSign>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The packager is a separate little program (dotnet run tools\Pack.cs), and publish\ is build output. -->
+    <Compile Remove="tools\**;publish\**" />
+    <None Remove="publish\**" />
+    <Compile Include="..\src\Util.cs" Link="Engine\Util.cs" />
+    <Compile Include="..\src\Net.cs" Link="Engine\Net.cs" />
+    <Compile Include="..\src\Models.cs" Link="Engine\Models.cs" />
+    <Compile Include="..\src\Storage.cs" Link="Engine\Storage.cs" />
+    <Compile Include="..\src\ChatService.cs" Link="Engine\ChatService.cs" />
+    <Compile Include="..\src\ScreenShare.cs" Link="Engine\ScreenShare.cs" />
+    <Compile Include="..\src\Emoji.cs" Link="Engine\Emoji.cs" />
+    <Compile Include="..\src\Contacts.cs" Link="Engine\Contacts.cs" />
+    <EmbeddedResource Include="..\assets\logo.svg" LogicalName="logo.svg" />
+    <EmbeddedResource Include="..\assets\logo-512.png" LogicalName="logo-512.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+  </ItemGroup>
+</Project>

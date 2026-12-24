@@ -1,0 +1,594 @@
+// End-to-end test of the messaging engine: runs two (or three) Hallway "instances" in one process,
+// each on its own thread with its own data folder, talking over the real network stack.
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+using Hallway;
+
+class Node
+{
+    readonly BlockingCollection<Action> queue = new BlockingCollection<Action>();
+    public ChatService Svc;
+    public readonly string Dir;
+    public readonly string Name;
+
+    public Node(string name, string dir)
+    {
+        Name = name;
+        Dir = dir;
+        var t = new Thread(() =>
+        {
+            foreach (var a in queue.GetConsumingEnumerable())
+            {
+                try { a(); } catch (Exception ex) { Console.WriteLine("  [" + name + " error] " + ex); }
+            }
+        }) { IsBackground = true };
+        t.Start();
+    }
+
+    public void Post(Action a) { queue.Add(a); }
+
+    public T Run<T>(Func<T> f)
+    {
+        T r = default(T);
+        var done = new ManualResetEventSlim();
+        queue.Add(() => { try { r = f(); } finally { done.Set(); } });
+        if (!done.Wait(15000)) throw new TimeoutException("node " + Name + " is stuck");
+        return r;
+    }
+
+    public void Do(Action a) { Run(() => { a(); return 0; }); }
+
+    public void Start() { Start(null); }
+
+    public void Start(Action<ChatService> configure)
+    {
+        Do(() =>
+        {
+            Svc = new ChatService(new Store(Dir), Post);
+            // Separate ports so the test never talks to a real Hallway running on this PC or network.
+            Svc.UdpPort = 47950;
+            Svc.TcpBasePort = 47951;
+            if (configure != null) configure(Svc);
+            Svc.Load();
+            Svc.Settings.Name = Name;
+            Svc.Settings.DownloadDir = Path.Combine(Dir, "downloads");
+            Svc.AppActive = true;
+            Svc.Start();
+        });
+    }
+
+    public void Stop() { Do(() => Svc.Shutdown()); }
+    public string Id { get { return Run(() => Svc.MyId); } }
+
+    public Conversation Conv(string id) { return Run(() => Svc.Conversations.FirstOrDefault(c => c.Id == id)); }
+    public Peer Peer(string id) { return Run(() => Svc.KnownPeers.FirstOrDefault(p => p.Id == id)); }
+    public bool Sees(string id) { return Run(() => Svc.KnownPeers.Any(p => p.Id == id && p.Online)); }
+}
+
+/// Two pretend monitors whose picture changes every capture.
+class FakeScreen : IScreenCapture
+{
+    int n;
+    public List<ScreenInfo> Screens()
+    {
+        return new List<ScreenInfo>
+        {
+            new ScreenInfo { Index = 0, Name = "Screen 1", Width = 1920, Height = 1080, Primary = true },
+            new ScreenInfo { Index = 1, Name = "Screen 2", Width = 2560, Height = 1440 }
+        };
+    }
+    public byte[] Capture(int index, int maxWidth, int quality, bool cursor)
+    {
+        var b = new byte[5000];
+        new Random(Interlocked.Increment(ref n)).NextBytes(b);
+        b[0] = 0xFF; b[1] = 0xD8; b[2] = (byte)index;
+        return b;
+    }
+}
+
+static class Program
+{
+    static int failures;
+
+    static void Check(bool ok, string what)
+    {
+        Console.WriteLine((ok ? "  PASS  " : "  FAIL  ") + what);
+        if (!ok) failures++;
+    }
+
+    static bool WaitUntil(Func<bool> cond, int ms)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < ms)
+        {
+            if (cond()) return true;
+            Thread.Sleep(25);
+        }
+        return cond();
+    }
+
+    static string Hash(string path)
+    {
+        using (var sha = SHA256.Create())
+        using (var fs = File.OpenRead(path))
+            return BitConverter.ToString(sha.ComputeHash(fs));
+    }
+
+    static string MakeFile(string dir, string name, long size)
+    {
+        var path = Path.Combine(dir, name);
+        var rnd = new Random(42);
+        var buf = new byte[1 << 20];
+        using (var fs = File.Create(path))
+        {
+            long left = size;
+            while (left > 0)
+            {
+                rnd.NextBytes(buf);
+                int n = (int)Math.Min(buf.Length, left);
+                fs.Write(buf, 0, n);
+                left -= n;
+            }
+        }
+        return path;
+    }
+
+    static int Main()
+    {
+        NetCore.Log = s => { if (Environment.GetEnvironmentVariable("HALLWAY_TRACE") == "1") Console.WriteLine("    net: " + s); };
+        var root = Path.Combine(Path.GetTempPath(), "hallway-test-" + DateTime.Now.Ticks);
+        Directory.CreateDirectory(root);
+        var a = new Node("Alice", Path.Combine(root, "a"));
+        var b = new Node("Bob", Path.Combine(root, "b"));
+        var c = new Node("Cara", Path.Combine(root, "c"));
+
+        Console.WriteLine("JSON (shared by Windows and Mac)");
+        var sample = new Dictionary<string, object>
+        {
+            { "text", "سلام \"quoted\" \\ back\nline\ttab 👋 <b>" }, { "n", 42 }, { "big", 1797747112446L }, { "f", 3.25 },
+            { "yes", true }, { "none", null }, { "list", new List<object> { 1, "two", new Dictionary<string, object> { { "k", "v" } } } }
+        };
+        var round = Json.Read(Json.Write(sample));
+        Check(Json.Str(round, "text") == (string)sample["text"] && Json.Long(round, "n", 0) == 42 && Json.Long(round, "big", 0) == 1797747112446L
+              && Math.Abs(Convert.ToDouble(round["f"]) - 3.25) < 1e-9 && Json.Bool(round, "yes") && round["none"] == null
+              && Json.List(round, "list").Count == 3 && Json.Str((Dictionary<string, object>)Json.List(round, "list")[2], "k") == "v",
+              "Text, Persian, emoji, escapes, numbers and nesting survive a round trip");
+        var legacy = Json.Read("{\"t\":\"msg\",\"html\":\"\\u003cb\\u003e\",\"ts\":1797747112446,\"ok\":true}");
+        Check(Json.Str(legacy, "html") == "<b>" && Json.Long(legacy, "ts", 0) == 1797747112446L, "Reads \\u escapes the old Windows JSON library wrote");
+        var st = new Settings { Name = "مریم", Sounds = true, ExtraAddresses = new List<string> { "192.168.2.0/24" }, AutoAcceptMaxMB = 100, ReadReceipts = null, FontSize = 15 };
+        var st2 = Json.Read<Settings>(Json.Write(st));
+        Check(st2.Name == "مریم" && st2.Sounds && st2.ExtraAddresses.Count == 1 && st2.AutoAcceptMaxMB == 100 && st2.ReadReceipts == null && st2.FontSize == 15,
+              "Settings save and load correctly");
+        var lst = Json.Read<List<Dictionary<string, object>>>("[{\"id\":\"a\"},{\"id\":\"b\"}]");
+        Check(lst.Count == 2 && Json.Str(lst[1], "id") == "b", "Lists of records (contacts, groups) load");
+        bool badRejected;
+        try { Json.Read("{\"a\":1"); badRejected = false; } catch (FormatException) { badRejected = true; }
+        Check(badRejected, "Broken JSON is rejected, not half-read");
+
+        Console.WriteLine("Discovery");
+        a.Start();
+        var sw = Stopwatch.StartNew();
+        b.Start();
+        string aId = a.Id, bId = b.Id;
+        Check(WaitUntil(() => a.Sees(bId) && b.Sees(aId), 5000), "Alice and Bob find each other (" + sw.ElapsedMilliseconds + " ms)");
+        c.Start();
+        string cId = c.Id;
+        Check(WaitUntil(() => a.Sees(cId) && b.Sees(cId) && c.Sees(aId) && c.Sees(bId), 5000), "Cara joins and everyone sees everyone");
+        Check(a.Run(() => a.Svc.Net.TcpPort) != b.Run(() => b.Svc.Net.TcpPort), "Each instance got its own TCP port");
+
+        Console.WriteLine("Direct message");
+        var aToB = a.Conv(bId);
+        sw.Restart();
+        a.Do(() => a.Svc.SendText(aToB, "Hi Bob! 👋 Lunch at 12?"));
+        Check(WaitUntil(() => b.Run(() => { var cv = b.Svc.Conversations.FirstOrDefault(x => x.Id == aId); return cv != null && cv.Messages.Any(m => m.Text == "Hi Bob! 👋 Lunch at 12?"); }), 3000),
+              "Bob receives Alice's message (" + sw.ElapsedMilliseconds + " ms)");
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last().State == "delivered"), 3000), "Alice sees 'Delivered'");
+        Check(b.Run(() => b.Svc.Conversations.First(x => x.Id == aId).Unread) == 1, "Bob has 1 unread");
+
+        Console.WriteLine("Status");
+        a.Do(() => a.Svc.SetStatus("busy"));
+        Check(WaitUntil(() => b.Peer(aId).Status == "busy", 3000), "Bob sees Alice as Busy");
+        a.Do(() => a.Svc.SetStatus("available"));
+
+        Console.WriteLine("Typing");
+        a.Do(() => a.Svc.UserTyping(aToB));
+        Check(WaitUntil(() => b.Run(() => b.Svc.Conversations.First(x => x.Id == aId).Typing != null), 2000), "Bob sees 'Alice is typing'");
+
+        Console.WriteLine("Group");
+        var grp = a.Run(() => a.Svc.CreateGroup("Lunch crew", a.Svc.KnownPeers.Where(p => p.Id == bId || p.Id == cId).ToList()));
+        string gid = grp.Id;
+        Check(WaitUntil(() => b.Conv(gid) != null && c.Conv(gid) != null, 3000), "Bob and Cara get the group");
+        var bGroup = b.Conv(gid);
+        b.Do(() => b.Svc.SendText(bGroup, "Pizza?"));
+        Check(WaitUntil(() => a.Run(() => grp.Messages.Any(m => m.Text == "Pizza?")) && c.Run(() => c.Svc.Conversations.First(x => x.Id == gid).Messages.Any(m => m.Text == "Pizza?")), 3000),
+              "Bob's group message reaches Alice and Cara");
+        Check(a.Run(() => grp.Messages.First(m => m.Text == "Pizza?").ShowSender), "Group messages show the sender's name");
+
+        Console.WriteLine("Everyone");
+        c.Do(() => c.Svc.SendText(c.Svc.Everyone, "Fire drill at 3pm"));
+        Check(WaitUntil(() => a.Run(() => a.Svc.Everyone.Messages.Any(m => m.Text == "Fire drill at 3pm")) && b.Run(() => b.Svc.Everyone.Messages.Any(m => m.Text == "Fire drill at 3pm")), 3000),
+              "Broadcast reaches everyone");
+
+        Console.WriteLine("Channels");
+        var chan = a.Run(() => a.Svc.CreateChannel("Office news", true, null));
+        string chId = chan.Id;
+        Check(WaitUntil(() => b.Conv(chId) != null && c.Conv(chId) != null, 3000), "Everyone on the network gets the new channel");
+        a.Do(() => a.Svc.SendText(chan, "Wifi password changes on Monday"));
+        Check(WaitUntil(() => b.Run(() => b.Svc.FindConversation(chId).Messages.Any(m => m.Text == "Wifi password changes on Monday"))
+                           && c.Run(() => c.Svc.FindConversation(chId).Messages.Any(m => m.Text == "Wifi password changes on Monday")), 3000),
+              "Channel post reaches followers");
+        Check(!b.Run(() => b.Svc.FindConversation(chId).CanPost), "Followers can't post in a channel");
+        b.Do(() => b.Svc.SendText(b.Svc.FindConversation(chId), "spam"));
+        Thread.Sleep(300);
+        Check(!a.Run(() => chan.Messages.Any(m => m.Text == "spam")), "A follower's attempt to post goes nowhere");
+        c.Do(() => c.Svc.LeaveChannel(c.Svc.FindConversation(chId)));
+        Check(WaitUntil(() => a.Run(() => chan.Unsubscribed.Contains(cId)), 3000), "Leaving a channel tells the admin");
+        a.Do(() => a.Svc.SendText(chan, "Second post"));
+        Check(WaitUntil(() => b.Run(() => b.Svc.FindConversation(chId).Messages.Any(m => m.Text == "Second post")), 3000), "Later posts still reach remaining followers");
+        Thread.Sleep(300);
+        Check(c.Conv(chId) == null, "…but not the person who left");
+        var priv = a.Run(() => a.Svc.CreateChannel("Managers", false, a.Svc.KnownPeers.Where(p => p.Id == bId).ToList()));
+        string privId = priv.Id;
+        a.Do(() => a.Svc.SendText(priv, "Budget meeting moved"));
+        Check(WaitUntil(() => b.Run(() => { var cv = b.Svc.FindConversation(privId); return cv != null && cv.Messages.Any(m => m.Text == "Budget meeting moved"); }), 3000),
+              "Selected-people channel reaches its members");
+        Thread.Sleep(300);
+        Check(c.Conv(privId) == null, "…and nobody else");
+
+        Console.WriteLine("Profile photos");
+        var photo = new byte[6000];
+        new Random(7).NextBytes(photo);
+        photo[0] = 0xFF; photo[1] = 0xD8; photo[2] = 0xFF;
+        a.Do(() => a.Svc.SetAvatar(photo));
+        Check(WaitUntil(() => { var pa = b.Peer(aId); return pa != null && pa.AvatarPath != null && File.Exists(pa.AvatarPath); }, 12000),
+              "Bob fetches Alice's new photo");
+        Check(File.ReadAllBytes(b.Peer(aId).AvatarPath).SequenceEqual(photo), "…and it's byte-identical");
+        Check(WaitUntil(() => { var pa = c.Peer(aId); return pa != null && pa.HasPhoto; }, 12000), "Cara gets it too");
+        a.Do(() => a.Svc.SetAvatar(null));
+        Check(WaitUntil(() => !b.Peer(aId).HasPhoto, 12000), "Removing the photo removes it for others");
+        a.Do(() => a.Svc.SetAvatar(photo));
+        Check(!a.Run(() => { a.Svc.SetAvatar(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }); return a.Svc.Settings.AvatarHash == null; }) &&
+              a.Run(() => a.Svc.MyAvatarPath != null), "Files that aren't images are refused");
+
+        Console.WriteLine("Buzz");
+        int buzzes = 0;
+        b.Do(() => b.Svc.Buzzed += (cv, p) => buzzes++);
+        Check(a.Run(() => a.Svc.SendBuzz(aToB)), "Alice buzzes Bob");
+        Check(WaitUntil(() => b.Run(() => buzzes) == 1, 3000) &&
+              b.Run(() => b.Svc.FindConversation(aId).Messages.Any(m => m.IsSystem && m.Text.Contains("buzzed you"))), "Bob's Hallway gets the buzz");
+        Check(!a.Run(() => a.Svc.SendBuzz(aToB)) && a.Run(() => a.Svc.BuzzWait(aToB)) > 20, "A second buzz straight away is blocked for 30 s");
+
+        Console.WriteLine("Screen sharing");
+        a.Do(() => a.Svc.ScreenCapture = new FakeScreen());
+        var share = a.Run(() => a.Svc.StartShare(aToB, 1));
+        Check(share != null && share.Monitor == 1, "Alice starts sharing Screen 2 with Bob");
+        ChatMessage bScreen = null;
+        Check(WaitUntil(() => { bScreen = b.Run(() => b.Svc.FindConversation(aId).Messages.LastOrDefault(m => m.IsScreen)); return bScreen != null && bScreen.ScreenLive; }, 3000),
+              "Bob gets a live \"Watch\" card");
+        Check(c.Run(() => { var cv = c.Svc.FindConversation(aId); return cv == null || !cv.Messages.Any(m => m.IsScreen); }), "Cara doesn't");
+        int frames = 0;
+        string ended = null;
+        b.Do(() => b.Svc.WatchScreen(bScreen, img => Interlocked.Increment(ref frames), r => ended = r));
+        Check(WaitUntil(() => frames >= 3, 6000), "Bob receives a stream of frames (" + frames + " so far)");
+        Check(WaitUntil(() => a.Run(() => share.Msg.ScreenStatus) == "Bob is watching", 3000), "Alice sees \"Bob is watching\"");
+        int cFrames = 0;
+        string cEnd = null;
+        var forged = new ChatMessage { Kind = "screen", FromId = aId, FromName = "Alice", ScreenId = share.Id };
+        forged.ScreenLive = true;
+        c.Do(() => c.Svc.WatchScreen(forged, img => Interlocked.Increment(ref cFrames), r => cEnd = r));
+        Check(WaitUntil(() => cEnd != null, 6000) && cFrames == 0, "Cara can't watch a screen that wasn't shared with her");
+        a.Do(() => a.Svc.StopShare());
+        Check(WaitUntil(() => ended != null, 5000), "Stopping ends Bob's stream (\"" + ended + "\")");
+        Check(WaitUntil(() => b.Run(() => !bScreen.ScreenLive), 3000), "Bob's card switches to Ended");
+        Check(a.Run(() => a.Svc.ActiveShare == null && !share.Msg.ScreenLive), "Alice's share is over");
+
+        int asks = 0;
+        a.Do(() => a.Svc.ScreenAsked += p => asks++);
+        var bToA = b.Conv(aId);
+        Check(b.Run(() => b.Svc.AskForScreen(bToA)) && WaitUntil(() => a.Run(() => asks) == 1, 3000), "Bob asks to see Alice's screen; Alice is asked");
+        var bobPeer = a.Peer(bId);
+        a.Do(() => a.Svc.DeclineScreen(bobPeer));
+        Check(WaitUntil(() => b.Run(() => bToA.Messages.Any(m => m.IsSystem && m.Text.Contains("didn't share"))), 3000), "Bob is told she declined");
+        Check(!b.Run(() => b.Svc.AskForScreen(bToA)), "Asking again straight away is blocked");
+        a.Do(() => a.Svc.SetStatus("busy"));
+        var cToA = c.Run(() => c.Svc.ConversationWith(c.Svc.KnownPeers.First(p => p.Id == aId)));
+        c.Do(() => c.Svc.AskForScreen(cToA));
+        Check(WaitUntil(() => c.Run(() => cToA.Messages.Any(m => m.IsSystem && m.Text.Contains("Busy"))), 3000) && a.Run(() => asks) == 1,
+              "While Alice is Busy, requests are declined automatically");
+        a.Do(() => a.Svc.SetStatus("available"));
+
+        Console.WriteLine("Reply, forward, @mentions");
+        var bobConv = b.Conv(aId);
+        var orig = b.Run(() => bobConv.Messages.First(m => m.Text == "Hi Bob! 👋 Lunch at 12?"));
+        b.Do(() => b.Svc.SendText(bobConv, "Sure, 12 works", orig, null, null));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Any(m => m.Text == "Sure, 12 works" && m.ReplyId == orig.Id && m.ReplyName == "Alice")), 3000),
+              "Reply arrives quoting the original message");
+        var bGrp = b.Conv(gid);
+        var cGrp = c.Conv(gid);
+        b.Do(() => b.Svc.Forward(orig, new List<Conversation> { bGrp }));
+        Check(WaitUntil(() => c.Run(() => cGrp.Messages.Any(m => m.Text == "Hi Bob! 👋 Lunch at 12?" && m.Forwarded == "Alice")), 3000),
+              "Forwarded into the group, labelled \"Forwarded from Alice\"");
+        b.Do(() => b.Svc.SendText(bGrp, "@Alice can you book the table?", null, new List<string> { aId }, null));
+        Check(WaitUntil(() => a.Run(() => grp.Messages.Any(m => m.Text.StartsWith("@Alice") && m.MentionsMe)), 3000), "@mention flags the message for Alice");
+        Check(c.Run(() => !cGrp.Messages.First(m => m.Text.StartsWith("@Alice")).MentionsMe), "…but not for Cara");
+        b.Do(() => b.Svc.SendText(bGrp, "and @Cara too", null, null, null));
+        Check(WaitUntil(() => c.Run(() => cGrp.Messages.Any(m => m.Text == "and @Cara too" && m.MentionsMe)), 3000), "A typed @Name counts too");
+
+        Console.WriteLine("Seen receipts");
+        a.Do(() => a.Svc.SendText(aToB, "Did you see this?"));
+        WaitUntil(() => b.Run(() => bobConv.Messages.Any(m => m.Text == "Did you see this?")), 3000);
+        b.Do(() => b.Svc.MarkRead(bobConv));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.Text == "Did you see this?").Footer.EndsWith("Seen")), 3000),
+              "Opening the chat shows \"Seen\" to the sender");
+        a.Do(() => a.Svc.SendText(grp, "Group check"));
+        WaitUntil(() => b.Run(() => bGrp.Messages.Any(m => m.Text == "Group check")) && c.Run(() => cGrp.Messages.Any(m => m.Text == "Group check")), 3000);
+        b.Do(() => b.Svc.MarkRead(bGrp));
+        c.Do(() => c.Svc.MarkRead(cGrp));
+        Check(WaitUntil(() => a.Run(() => grp.Messages.Last(m => m.Text == "Group check").Footer.EndsWith("Seen by 2")), 3000), "Groups show \"Seen by 2\"");
+        c.Do(() => { c.Svc.Settings.ReadReceipts = false; });
+        a.Do(() => a.Svc.SendText(grp, "Quiet reader?"));
+        WaitUntil(() => c.Run(() => cGrp.Messages.Any(m => m.Text == "Quiet reader?")), 3000);
+        c.Do(() => c.Svc.MarkRead(cGrp));
+        Thread.Sleep(500);
+        Check(!a.Run(() => grp.Messages.Last(m => m.Text == "Quiet reader?").SeenIds.Contains(cId)), "Turning read receipts off stops sending them");
+        c.Do(() => { c.Svc.Settings.ReadReceipts = true; });
+
+        Console.WriteLine("Pins");
+        var toPin = a.Run(() => grp.Messages.First(m => m.Text == "Pizza?"));
+        a.Do(() => a.Svc.PinMessage(grp, toPin, true));
+        Check(WaitUntil(() => b.Run(() => bGrp.HasPin && bGrp.CurrentPin.MsgId == toPin.Id) && c.Run(() => cGrp.HasPin), 3000),
+              "Pinned message shows for everyone in the group");
+        b.Do(() => b.Svc.SetPin(bGrp, toPin.Id, "Pizza?", false));
+        Check(WaitUntil(() => !a.Run(() => grp.HasPin) && !c.Run(() => cGrp.HasPin), 3000), "Anyone in the group can unpin it");
+        Check(!b.Run(() => b.Svc.FindConversation(chId).CanPin), "Only admins can pin in a channel");
+
+        Console.WriteLine("Saved messages, search, delete");
+        var savedCopy = a.Run(() => a.Svc.SaveToSaved(aToB, aToB.Messages.First(m => m.Text == "Hi Bob! 👋 Lunch at 12?")));
+        Check(a.Run(() => a.Svc.Saved.Messages.Contains(savedCopy)) && savedCopy.Origin == "You · Bob", "Message copied to Saved messages with where it came from");
+        a.Do(() => a.Svc.SendText(a.Svc.Saved, "Note to self: كتاب order"));
+        Check(a.Run(() => a.Svc.Saved.Messages.Last().State == null), "Notes to self stay on this PC");
+        Check(a.Run(() => a.Svc.Search("lunch", null, 50).Count) >= 2, "Global search finds the message and its saved copy");
+        Check(a.Run(() => a.Svc.Search("کتاب", null, 50).Any(h => h.Conv.Kind == ConvKind.Saved)), "Search treats Arabic ك and Persian ک as the same letter");
+        Check(a.Run(() => a.Svc.Search("pizza", grp, 50).Count) == 1, "Per-chat search stays inside that chat");
+        a.Do(() => a.Svc.DeleteMessage(a.Svc.Saved, savedCopy));
+        Check(!a.Run(() => a.Svc.Saved.Messages.Contains(savedCopy)), "Delete for me removes it");
+        Check(Util.IsRtl("سلام دنیا") && !Util.IsRtl("Hello سلام") && Util.IsRtl("۱۲ سلام"), "Right-to-left text is detected by its first letter");
+
+        Console.WriteLine("Other IP ranges");
+        Check(Util.ExpandRange("192.168.2.0/24").Count == 254 && Util.ExpandRange("10.0.0.5-10.0.0.9").Count == 5
+              && Util.ExpandRange("10.0.0.5-9").Count == 5 && Util.ExpandRange("10.0.0.0/16") == null
+              && Util.IsValidTarget("192.168.3.7") && !Util.IsValidTarget("hello"), "Ranges like 192.168.2.0/24 and 10.0.0.5-40 are understood");
+        // Dan can't hear any broadcasts (as if on another subnet) and only knows one address.
+        var d = new Node("Dan", Path.Combine(root, "d"));
+        sw.Restart();
+        d.Start(s => { s.NoUdp = true; });
+        d.Do(() => d.Svc.ApplySettings("Dan", "", null, true, true, true, false, new List<string> { "127.0.0.1" }, null, 0));
+        string dId = d.Id;
+        Check(WaitUntil(() => d.Sees(aId) && d.Sees(bId) && d.Sees(cId), 8000),
+              "A PC on another range finds everyone from one known address (" + sw.ElapsedMilliseconds + " ms)");
+        Check(WaitUntil(() => a.Sees(dId) && b.Sees(dId) && c.Sees(dId), 8000), "…and everyone finds it");
+        d.Do(() => d.Svc.SendText(d.Svc.ConversationWith(d.Svc.KnownPeers.First(p => p.Id == cId)), "Hello from the other floor"));
+        Check(WaitUntil(() => c.Run(() => { var cv = c.Svc.FindConversation(dId); if (cv == null) return false; c.Svc.EnsureHistory(cv); return cv.Messages.Any(m => m.Text == "Hello from the other floor"); }), 5000),
+              "Messages flow between the two ranges");
+        d.Stop();
+
+        Console.WriteLine("History paging");
+        a.Do(() => { for (int i = 0; i < 260; i++) a.Svc.SendText(a.Svc.Saved, "note " + i); });
+        var reader = new ChatService(new Store(a.Dir), x => { });
+        reader.Load();
+        reader.EnsureHistory(reader.Saved);
+        Check(reader.Saved.Messages.Count == ChatService.FirstPage && reader.Saved.HasOlder, "Opens with the latest " + ChatService.FirstPage + " messages, older ones on request");
+        int total = reader.Saved.Messages.Count + reader.Saved.Older.Count;
+        reader.RevealOlder(reader.Saved, ChatService.PageSize);
+        Check(reader.Saved.Messages.Count == ChatService.FirstPage + ChatService.PageSize && reader.Saved.HasOlder, "Show earlier messages adds " + ChatService.PageSize + " more");
+        while (reader.Saved.HasOlder) reader.RevealOlder(reader.Saved, ChatService.PageSize);
+        Check(reader.Saved.Messages.Count == total && reader.Saved.Messages.First().ShowDay &&
+              reader.Saved.Messages.Last().Text == "note 259", "…until everything is shown, in order");
+
+        Console.WriteLine("File transfer (100 MB)");
+        var src = MakeFile(root, "big file.bin", 100L * 1024 * 1024);
+        var srcHash = Hash(src);
+        a.Do(() => a.Svc.SendFile(aToB, src));
+        ChatMessage offer = null;
+        Check(WaitUntil(() => (offer = b.Run(() => b.Svc.Conversations.First(x => x.Id == aId).Messages.LastOrDefault(m => m.IsFile && m.FileState == "offered"))) != null, 3000), "Bob gets the file offer");
+        sw.Restart();
+        b.Do(() => b.Svc.AcceptFile(offer));
+        Check(WaitUntil(() => b.Run(() => offer.FileState) == "done", 60000), "Transfer completes on Bob's side (" + sw.ElapsedMilliseconds + " ms)");
+        var secs = sw.Elapsed.TotalSeconds;
+        Console.WriteLine("        throughput ≈ " + (100 / secs).ToString("0") + " MB/s (loopback)");
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFile).FileState) == "done", 5000), "Alice sees 'Sent'");
+        var saved = b.Run(() => offer.LocalPath);
+        Check(File.Exists(saved) && Hash(saved) == srcHash, "Saved file is byte-identical");
+        a.Do(() => a.Svc.SendText(aToB, "Docs are at https://pejvakshop.ir/docs."));
+        var media = a.Run(() => a.Svc.Media(aToB));
+        Check(media.Any(i => i.Kind == "doc" && i.Title == "big file.bin") && media.Any(i => i.Kind == "link" && i.Url == "https://pejvakshop.ir/docs"),
+              "Media browser lists the sent file and the shared link");
+
+        Console.WriteLine("Folder transfer");
+        var folder = Path.Combine(root, "Project docs");
+        Directory.CreateDirectory(Path.Combine(folder, "drawings"));
+        File.WriteAllText(Path.Combine(folder, "readme.txt"), "hello");
+        MakeFile(Path.Combine(folder, "drawings"), "plan.bin", 3L * 1024 * 1024);
+        MakeFile(folder, "data.bin", 1024 * 1024);
+        a.Do(() => a.Svc.SendFile(aToB, folder));
+        ChatMessage fOffer = null;
+        Check(WaitUntil(() => (fOffer = b.Run(() => bobConv.Messages.LastOrDefault(m => m.IsFile && m.IsFolder && m.FileState == "offered"))) != null, 10000),
+              "Bob gets a folder offer (zipped automatically)");
+        b.Do(() => b.Svc.AcceptFile(fOffer));
+        Check(WaitUntil(() => b.Run(() => fOffer.FileState) == "done", 20000), "Folder transfer completes");
+        var got = b.Run(() => fOffer.LocalPath);
+        Check(Directory.Exists(got) && Path.GetFileName(got) == "Project docs"
+              && Hash(Path.Combine(got, "drawings", "plan.bin")) == Hash(Path.Combine(folder, "drawings", "plan.bin"))
+              && File.ReadAllText(Path.Combine(got, "readme.txt")) == "hello", "Folder arrives unpacked, every file intact, subfolders kept");
+        Check(!File.Exists(got + ".zip"), "…and the temporary zip is cleaned up");
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFolder).FileState) == "done", 3000), "Alice sees it as sent");
+
+        Console.WriteLine("Auto-accept");
+        b.Do(() => { b.Svc.Settings.AutoAcceptFiles = true; b.Svc.Settings.AutoAcceptMaxMB = 1; });
+        var smallAuto = MakeFile(root, "minutes.docx", 200 * 1024);
+        a.Do(() => a.Svc.SendFile(aToB, smallAuto));
+        ChatMessage autoMsg = null;
+        Check(WaitUntil(() => (autoMsg = b.Run(() => bobConv.Messages.LastOrDefault(m => m.IsFile && m.FileName == "minutes.docx"))) != null
+                              && b.Run(() => autoMsg.FileState) == "done", 8000), "Small file is accepted and saved without clicking Accept");
+        Check(Hash(b.Run(() => autoMsg.LocalPath)) == Hash(smallAuto), "…and arrives intact");
+        var bigAuto = MakeFile(root, "video.mp4", 3L * 1024 * 1024);
+        var exe = MakeFile(root, "tool.exe", 50 * 1024);
+        a.Do(() => { a.Svc.SendFile(aToB, bigAuto); a.Svc.SendFile(aToB, exe); });
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Count(m => m.IsFile && (m.FileName == "video.mp4" || m.FileName == "tool.exe"))) == 2, 5000), "Bob gets both offers");
+        Thread.Sleep(600);
+        Check(b.Run(() => bobConv.Messages.Last(m => m.FileName == "video.mp4").FileState) == "offered", "A file over the size limit still asks first");
+        Check(b.Run(() => bobConv.Messages.Last(m => m.FileName == "tool.exe").FileState) == "offered", "Programs (.exe) always ask first");
+        b.Do(() =>
+        {
+            foreach (var m in bobConv.Messages.Where(x => x.IsFile && x.FileState == "offered").ToList()) b.Svc.DeclineFile(m);
+            b.Svc.Settings.AutoAcceptFiles = false;
+        });
+        WaitUntil(() => a.Run(() => aToB.Messages.Where(m => m.IsFile).All(m => m.FileState != "waiting")), 3000);
+
+        Console.WriteLine("File decline + cancel");
+        var small = MakeFile(root, "notes.txt", 1000);
+        a.Do(() => a.Svc.SendFile(aToB, small));
+        ChatMessage offer2 = null;
+        WaitUntil(() => (offer2 = b.Run(() => b.Svc.Conversations.First(x => x.Id == aId).Messages.LastOrDefault(m => m.IsFile && m.FileState == "offered"))) != null, 3000);
+        b.Do(() => b.Svc.DeclineFile(offer2));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFile).FileState) == "declined", 3000), "Alice sees the decline");
+
+        var huge = MakeFile(root, "huge.bin", 600L * 1024 * 1024);
+        a.Do(() => a.Svc.SendFile(aToB, huge));
+        ChatMessage offer3 = null;
+        WaitUntil(() => (offer3 = b.Run(() => b.Svc.Conversations.First(x => x.Id == aId).Messages.LastOrDefault(m => m.IsFile && m.FileState == "offered"))) != null, 3000);
+        b.Do(() => b.Svc.AcceptFile(offer3));
+        WaitUntil(() => b.Run(() => offer3.Progress) > 3, 20000);
+        b.Do(() => b.Svc.CancelFile(offer3));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFile).FileState) == "cancelled", 5000), "Receiver cancels mid-transfer; sender sees it");
+        Check(a.Run(() => aToB.Messages.Last(m => m.IsFile).Error) == "Cancelled by Bob", "…and is told who cancelled, not shown an error");
+        Thread.Sleep(500);
+        Check(!Directory.GetFiles(Path.Combine(b.Dir, "downloads"), "*.part").Any(), "No partial files left behind");
+
+        Console.WriteLine("Offline delivery");
+        b.Do(() => b.Svc.DeleteMessage(b.Svc.Everyone, b.Svc.Everyone.Messages.First(m => m.Text == "Fire drill at 3pm")));
+        b.Stop();
+        Check(WaitUntil(() => !a.Sees(bId), 3000), "Alice sees Bob go offline right away");
+        a.Do(() => a.Svc.SendText(aToB, "Sent while you were away"));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last().State) == "queued", 3000), "Message is queued");
+        var b2 = new Node("Bob", b.Dir);
+        b2.Start();
+        Check(WaitUntil(() => b2.Run(() => { var cv = b2.Svc.Conversations.FirstOrDefault(x => x.Id == aId); if (cv == null) return false; b2.Svc.EnsureHistory(cv); return cv.Messages.Any(m => m.Text == "Sent while you were away"); }), 5000),
+              "Bob gets it when he comes back");
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last().State) == "delivered", 3000), "Alice's message flips to Delivered");
+        Check(a.Run(() => a.Svc.PendingCount) == 0, "Queue is empty");
+
+        Console.WriteLine("Previews, versions, delete for everyone, block, pin");
+        var bobA = b2.Run(() => b2.Svc.ConversationWith(b2.Svc.KnownPeers.First(p => p.Id == aId)));
+        a.Do(() => a.Svc.SendText(aToB, "Typo here, ignore me"));
+        Check(WaitUntil(() => b2.Run(() => { b2.Svc.EnsureHistory(bobA); return bobA.Messages.Any(m => m.Text == "Typo here, ignore me"); }), 5000), "Bob gets Alice's message");
+        Check(b2.Run(() => bobA.Preview) == "Typo here, ignore me" && a.Run(() => aToB.Preview) == "You: Typo here, ignore me",
+              "The chat list shows the start of the last message (\"You: …\" for your own)");
+        Check(WaitUntil(() => b2.Run(() => bobA.HeaderSubtitle).Contains("v" + Brand.Version), 12000), "Bob's chat header shows Alice's app version");
+        var typo = a.Run(() => aToB.Messages.Last(m => m.Text == "Typo here, ignore me"));
+        Check(a.Run(() => a.Svc.CanDeleteForEveryone(aToB, typo)) && !b2.Run(() => b2.Svc.CanDeleteForEveryone(bobA, bobA.Messages.Last(m => m.Text == "Typo here, ignore me"))),
+              "Only the sender can delete a message for everyone");
+        a.Do(() => a.Svc.DeleteForEveryone(aToB, typo));
+        Check(a.Run(() => aToB.Messages.Any(m => m.Id == typo.Id && m.IsDeleted && m.DeletedText == "You deleted this message")), "Alice sees \"You deleted this message\"");
+        Check(WaitUntil(() => b2.Run(() => bobA.Messages.Any(m => m.Id == typo.Id && m.IsDeleted && m.DeletedText == "This message was deleted")), 5000),
+              "Bob sees \"This message was deleted\" in its place");
+        Check(b2.Run(() => !bobA.Messages.Any(m => m.Text == "Typo here, ignore me") && bobA.Preview == "Message deleted"), "…the text is gone from his chat and preview");
+        Check(b2.Run(() => bobA.Messages.Any(m => m.Mine && !m.IsDeleted)), "(Bob has messages of his own)");
+        var reread = new ChatService(new Store(b2.Dir), x => { });
+        reread.Load();
+        var rereadConv = reread.FindConversation(aId);
+        reread.EnsureHistory(rereadConv);
+        Check(rereadConv.Messages.Any(m => m.Id == typo.Id && m.IsDeleted) && rereadConv.Preview == "Message deleted", "The deletion is kept in Bob's history and preview after a restart");
+
+        a.Do(() => a.Svc.SetBlocked(aToB.Peer, true));
+        Check(a.Run(() => aToB.IsBlocked && !aToB.CanPost && aToB.ListSubtitle == "Blocked"), "Alice blocks Bob: his chat says Blocked and she can't write there");
+        b2.Do(() => b2.Svc.SendText(bobA, "Are you ignoring me?"));
+        Thread.Sleep(1500);
+        Check(!a.Run(() => aToB.Messages.Any(m => m.Text == "Are you ignoring me?")), "Bob's messages to her are dropped while he's blocked");
+        a.Do(() => a.Svc.SetBlocked(aToB.Peer, false));
+        b2.Do(() => b2.Svc.SendText(bobA, "Hello again"));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Any(m => m.Text == "Hello again")), 5000) && a.Run(() => aToB.CanPost), "After unblocking, his messages arrive again");
+
+        a.Do(() => a.Svc.SetPinned(a.Svc.Saved, true));
+        Check(a.Run(() => { var l = a.Svc.Conversations.ToList(); l.Sort(ChatService.CompareForList); return l[0] == a.Svc.Saved && a.Svc.Saved.IsPinned; }),
+              "A pinned chat stays at the top of the list");
+        a.Do(() => a.Svc.SetPinned(a.Svc.Saved, false));
+        Check(a.Run(() => !a.Svc.Saved.IsPinned && (a.Svc.Settings.PinnedChats == null || a.Svc.Settings.PinnedChats.Count == 0)), "…and can be unpinned");
+
+        Console.WriteLine("Behind a router that rewrites addresses (NAT)");
+        // "Far" only listens on 127.0.0.1 but its connections arrive from 127.0.0.3, like a PC on another range
+        // whose router puts its own address on everything. Nothing listens on 127.0.0.3, so replying to the
+        // address the packets came from fails: before the fix, messages to Far waited forever.
+        var far = new Node("Far", Path.Combine(root, "far"));
+        far.Start(s =>
+        {
+            s.NoUdp = true;
+            s.ConfigureNet = n => { n.ListenOn = System.Net.IPAddress.Parse("127.0.0.1"); n.SourceAddress = System.Net.IPAddress.Parse("127.0.0.3"); n.AdvertiseOverride = new List<string> { "127.0.0.1" }; };
+        });
+        var near = new Node("Near", Path.Combine(root, "near"));
+        near.Start(s => { s.NoUdp = true; s.ConfigureNet = n => n.AdvertiseOverride = new List<string> { "127.0.0.1" }; });
+        string farId = far.Id, nearId = near.Id;
+        int farPort = far.Run(() => far.Svc.Net.TcpPort);
+        near.Do(() => near.Svc.Net.HelloTcp(System.Net.IPAddress.Loopback, farPort));
+        Check(WaitUntil(() => near.Sees(farId) && far.Sees(nearId), 5000), "They find each other");
+        Check(near.Run(() => near.Svc.KnownPeers.First(p => p.Id == farId).Observed.ToString()) == "127.0.0.3", "Near sees Far's packets arriving from the router's address");
+        Check(near.Run(() => near.Svc.KnownPeers.First(p => p.Id == farId).Address.ToString()) == "127.0.0.1", "…but uses Far's own address");
+        var nearToFar = near.Run(() => near.Svc.ConversationWith(near.Svc.KnownPeers.First(p => p.Id == farId)));
+        near.Do(() => near.Svc.SendText(nearToFar, "Can you hear me across the router?"));
+        Check(WaitUntil(() => far.Run(() => { var cv = far.Svc.FindConversation(nearId); if (cv == null) return false; far.Svc.EnsureHistory(cv); return cv.Messages.Any(m => m.Text == "Can you hear me across the router?"); }), 8000),
+              "Near's message reaches Far (no more \"waiting\")");
+        Check(WaitUntil(() => near.Run(() => nearToFar.Messages.Last().State) == "delivered", 5000), "…and shows Delivered");
+        far.Do(() => far.Svc.SendText(far.Svc.ConversationWith(far.Svc.KnownPeers.First(p => p.Id == nearId)), "Yes, loud and clear"));
+        Check(WaitUntil(() => near.Run(() => nearToFar.Messages.Any(m => m.Text == "Yes, loud and clear")), 5000), "Replies work the other way too");
+        Check(near.Run(() => nearToFar.HeaderSubtitle).Contains("127.0.0.1") && !near.Run(() => nearToFar.HeaderSubtitle).Contains("127.0.0.3"), "The chat header shows Far's real address, not the router's");
+        far.Stop(); near.Stop();
+
+        Console.WriteLine("Someone we can hear but can't connect to");
+        // A pretend colleague whose presence arrives but whose TCP port answers nothing (like a Mac blocked by
+        // Local Network privacy, or a firewall). They must not flicker offline, and messages must wait.
+        var ghostId = "0123456789abcdef0123456789abcdef";
+        Action ghostHere = () =>
+        {
+            using (var u = new System.Net.Sockets.UdpClient())
+            {
+                var pkt = System.Text.Encoding.UTF8.GetBytes(Json.Write(new Dictionary<string, object>
+                {
+                    { "app", "hallway" }, { "v", 1 }, { "t", "here" }, { "id", ghostId }, { "port", 47999 }, { "name", "Ghost" }, { "host", "GHOST-PC" }
+                }));
+                u.Send(pkt, pkt.Length, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 47950));
+            }
+        };
+        ghostHere();
+        Check(WaitUntil(() => a.Run(() => a.Svc.KnownPeers.Any(p => p.Id == ghostId && p.Online)), 3000), "Alice hears Ghost's presence");
+        var ghostConv = a.Run(() => a.Svc.ConversationWith(a.Svc.KnownPeers.First(p => p.Id == ghostId)));
+        int flips = 0;
+        a.Do(() => a.Svc.PeersChanged += () => { if (!a.Svc.KnownPeers.First(p => p.Id == ghostId).Online) flips++; });
+        a.Do(() => a.Svc.SendText(ghostConv, "Are you there?"));
+        for (int i = 0; i < 6; i++) { Thread.Sleep(500); ghostHere(); }
+        Check(a.Run(() => ghostConv.Peer.Online) && flips == 0, "Failed connections don't flip them to offline while they're heard (no flashing)");
+        Check(WaitUntil(() => a.Run(() => ghostConv.Messages.Last().State) == "queued", 8000), "The message waits in the queue");
+        Check(!a.Run(() => a.Svc.NetworkBlocked), "\"Connection refused\" isn't mistaken for a blocked local network");
+
+        Console.WriteLine("History");
+        var hist = b2.Run(() => b2.Svc.Conversations.First(x => x.Id == aId).Messages.Select(m => m.Kind + ":" + (m.Text ?? m.FileName) + ":" + (m.FileState ?? "")).ToList());
+        Check(hist.Contains("text:Hi Bob! 👋 Lunch at 12?:"), "Earlier messages are still there after restart");
+        Check(hist.Contains("file:big file.bin:done"), "Completed file keeps its state");
+        Check(b2.Run(() => { var cv = b2.Svc.FindConversation(aId); return cv != null && cv.LastActivity > DateTime.Now.AddMinutes(-10) && cv.LastActivity <= DateTime.Now.AddSeconds(5); }),
+              "Chat order survives a restart (last message time read back from history)");
+        Check(b2.Run(() => ChatService.CompareForList(b2.Svc.FindConversation(aId), b2.Svc.Saved) < 0), "Chats with recent messages sort above ones without");
+        Check(b2.Conv(gid) != null, "Group survives restart");
+        Check(b2.Run(() => { var cv = b2.Svc.FindConversation(chId); return cv != null && cv.Kind == ConvKind.Channel && !cv.CanPost; }), "Channel survives restart, still read-only");
+        Check(!b2.Run(() => { b2.Svc.EnsureHistory(b2.Svc.Everyone); return b2.Svc.Everyone.Messages.Any(m => m.Text == "Fire drill at 3pm"); }), "Deleted message stays deleted after restart");
+
+        a.Stop(); b2.Stop(); c.Stop();
+        try { Directory.Delete(root, true); } catch { }
+        Console.WriteLine(failures == 0 ? "\nALL PASSED" : "\n" + failures + " FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+}

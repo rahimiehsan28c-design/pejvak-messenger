@@ -1,0 +1,11 @@
+# Build output
+out/
+bin/
+obj/
+publish/
+*.exe
+*.zip
+# Separate repository
+Overhead/
+.vs/
+*.user

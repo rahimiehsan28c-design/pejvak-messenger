@@ -1,0 +1,145 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pejvak Messenger settings" Width="520" Height="720" ResizeMode="CanResize" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}"
+        FontFamily="{DynamicResource UiFont}" FontSize="{DynamicResource UiFontSize}" UseLayoutRounding="True">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="26,12,26,14">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Content="Cancel" IsCancel="True" Style="{StaticResource SecondaryButton}"/>
+        <Button x:Name="SaveButton" Content="Save" IsDefault="True" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="26,20,26,22">
+        <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold"/>
+
+        <TextBlock Text="Profile photo" Style="{StaticResource FieldLabel}"/>
+        <StackPanel Orientation="Horizontal">
+          <Grid Width="64" Height="64">
+            <Ellipse x:Name="PhotoBg" Fill="#F58220"/>
+            <TextBlock x:Name="PhotoInitials" Foreground="White" FontSize="20" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Ellipse x:Name="PhotoPreview" Visibility="Collapsed"/>
+          </Grid>
+          <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="PhotoButton" Content="Choose photo…" Style="{StaticResource SecondaryButton}"/>
+              <Button x:Name="PhotoRemove" Content="Remove" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Any picture works; it's cropped to a square."/>
+          </StackPanel>
+        </StackPanel>
+
+        <TextBlock Text="Your name" Style="{StaticResource FieldLabel}"/>
+        <TextBox x:Name="NameBox" Style="{StaticResource Input}" MaxLength="64"/>
+
+        <TextBlock Text="Status message" Style="{StaticResource FieldLabel}"/>
+        <TextBox x:Name="NoteBox" Style="{StaticResource Input}" MaxLength="140"/>
+
+        <TextBlock Text="Font" Style="{StaticResource FieldLabel}"/>
+        <Grid>
+          <TextBox x:Name="FontFilter" Style="{StaticResource SearchInput}"/>
+          <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="13" Margin="12,0,0,0"
+                     VerticalAlignment="Center" Foreground="{DynamicResource SubText}" IsHitTestVisible="False"/>
+          <TextBlock Text="Search fonts installed on this PC" IsHitTestVisible="False" Margin="33,0,0,0" VerticalAlignment="Center"
+                     Foreground="{DynamicResource SubText}">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=FontFilter}" Value="">
+                    <Setter Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
+        <Border Margin="0,6,0,0" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Height="160"
+                Background="{DynamicResource Card}">
+          <ListBox x:Name="FontList" Background="Transparent" BorderThickness="0" Padding="0,4"
+                   ItemContainerStyle="{StaticResource SideItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Right" Text="Aa سلام ۱۲۳" FontFamily="{Binding Family}" FontSize="15"
+                             Foreground="{DynamicResource SubText}" Margin="10,0,4,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Border>
+
+        <TextBlock Text="Text size" Style="{StaticResource FieldLabel}"/>
+        <WrapPanel>
+          <RadioButton x:Name="SizeS" Tag="12.5" GroupName="size" Content="Small" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="SizeM" Tag="13.5" GroupName="size" Content="Normal" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="SizeL" Tag="15" GroupName="size" Content="Large" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="SizeXL" Tag="17" GroupName="size" Content="Extra large" Style="{StaticResource Chip}"/>
+        </WrapPanel>
+        <Border Background="{DynamicResource Hover}" CornerRadius="10" Padding="14,10" Margin="0,2,0,0">
+          <StackPanel>
+            <TextBlock x:Name="PreviewFa" Text="سلام! پیام‌های شما این‌طور نمایش داده می‌شوند. ۱۲۳۴" FlowDirection="RightToLeft" TextWrapping="Wrap"/>
+            <TextBlock x:Name="PreviewEn" Text="Hello! This is how your messages will look. 1234" TextWrapping="Wrap" Margin="0,6,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <TextBlock Text="Save received files to" Style="{StaticResource FieldLabel}"/>
+        <DockPanel>
+          <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+          <TextBox x:Name="DirBox" Style="{StaticResource Input}"/>
+        </DockPanel>
+
+        <StackPanel Margin="0,18,0,0">
+          <CheckBox x:Name="SoundsBox" Content="Play a sound for new messages" Margin="0,0,0,10"/>
+          <CheckBox x:Name="PopupsBox" Content="Show desktop notifications" Margin="0,0,0,10"/>
+          <CheckBox x:Name="AutoAwayBox" Content="Set me to Away after 10 minutes without activity" Margin="0,0,0,10"/>
+          <CheckBox x:Name="ReceiptsBox" Content="Let people know when I've seen their messages" Margin="0,0,0,10"/>
+          <CheckBox x:Name="TaskbarBox" Content="Show in the taskbar when a message arrives (if the window is closed)" Margin="0,0,0,10"/>
+          <CheckBox x:Name="AutoAcceptBox" Content="Accept incoming files automatically" Margin="0,0,0,6"/>
+          <StackPanel x:Name="AutoAcceptOptions" Margin="27,0,0,10">
+            <WrapPanel>
+              <RadioButton x:Name="AutoAny" Tag="0" GroupName="aa" Content="Any size" Style="{StaticResource Chip}"/>
+              <RadioButton x:Name="Auto100" Tag="100" GroupName="aa" Content="Up to 100 MB" Style="{StaticResource Chip}"/>
+              <RadioButton x:Name="Auto1G" Tag="1024" GroupName="aa" Content="Up to 1 GB" Style="{StaticResource Chip}"/>
+            </WrapPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Bigger files, and programs or scripts (.exe, .bat, .ps1…), still ask first."/>
+          </StackPanel>
+          <CheckBox x:Name="StartupBox" Content="Start Pejvak Messenger when I sign in to Windows" Margin="0,0,0,10"/>
+          <CheckBox x:Name="DarkBox" Content="Dark theme"/>
+        </StackPanel>
+
+        <TextBlock Text="Screen sharing" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
+        <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
+                   Text="Nothing is shared until you click Share my screen in a chat, and you can stop at any time. A bar at the top of the shared screen shows who's watching."/>
+        <TextBlock Text="Screen to share" FontSize="12.5" Foreground="{DynamicResource SubText}" Margin="0,0,0,6"/>
+        <WrapPanel x:Name="MonitorChips"/>
+        <TextBlock Text="Smoothness" FontSize="12.5" Foreground="{DynamicResource SubText}" Margin="0,6,0,6"/>
+        <WrapPanel>
+          <RadioButton x:Name="Fps4" Tag="4" GroupName="fps" Content="Light (4 fps)" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="Fps8" Tag="8" GroupName="fps" Content="Normal (8 fps)" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="Fps15" Tag="15" GroupName="fps" Content="Smooth (15 fps)" Style="{StaticResource Chip}"/>
+        </WrapPanel>
+        <TextBlock Text="Picture quality" FontSize="12.5" Foreground="{DynamicResource SubText}" Margin="0,6,0,6"/>
+        <WrapPanel>
+          <RadioButton x:Name="Q1" Tag="1" GroupName="q" Content="Data saver" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="Q2" Tag="2" GroupName="q" Content="Balanced" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="Q3" Tag="3" GroupName="q" Content="Sharp (full resolution)" Style="{StaticResource Chip}"/>
+        </WrapPanel>
+        <CheckBox x:Name="CursorBox" Content="Show my mouse pointer to viewers" Margin="0,8,0,10"/>
+        <CheckBox x:Name="ScreenRequestsBox" Content="Let colleagues ask to see my screen (I still choose each time)"/>
+
+        <TextBlock Text="Other network segments (optional)" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
+        <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6"
+                   Text="Only needed if colleagues are on a different IP range (subnet or VLAN). One per line: a PC's IP (192.168.2.15) or a whole range (192.168.2.0/24 or 192.168.2.10-80). One PC per range is enough: it introduces everyone it finds to each other."/>
+        <TextBox x:Name="ExtraBox" Style="{StaticResource Input}" AcceptsReturn="True" Height="66"
+                 VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
+
+        <TextBlock x:Name="InfoText" Style="{StaticResource Hint}" Margin="0,16,0,0"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

@@ -1,0 +1,21 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Hallway"
+             x:Class="Hallway.App"
+             Name="Pejvak Messenger"
+             RequestedThemeVariant="Light">
+  <Application.Resources>
+    <local:HexBrushConverter x:Key="Hex"/>
+    <local:ThumbConverter x:Key="Thumb"/>
+    <local:RtlConverter x:Key="Rtl"/>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#EA6E01" RegionColor="#FFFFFF" ErrorText="#D93A3F"/>
+        <ColorPaletteResources x:Key="Dark" Accent="#F58220" RegionColor="#1B1C20" ErrorText="#F06469"/>
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="avares://PejvakMessenger/Styles.axaml"/>
+  </Application.Styles>
+</Application>
