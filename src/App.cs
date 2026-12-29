@@ -133,6 +133,7 @@ namespace Hallway
     {
         public static void InitResources(Application app)
         {
+            QuietAutomation.Install();
             app.Resources["ThumbConv"] = new ThumbConverter();
             app.Resources["EmojiImg"] = new EmojiImageConverter();
             app.Resources["MsgMenu"] = new ContextMenu();
