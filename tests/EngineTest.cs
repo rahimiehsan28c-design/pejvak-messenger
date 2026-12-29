@@ -72,6 +72,56 @@ class Node
 }
 
 /// Records what a remote controller does instead of moving the real mouse.
+/// Writes GIFs for the tests, with a full LZW dictionary like real ones have.
+static class Gif
+{
+    public static byte Pixel(int x, int y, int frame) { return (byte)((x * 7 + y * 13 + x * y + frame * 31) & 127); }
+
+    public static byte[] Make(int w, int h, int frames, bool interlaced)
+    {
+        var o = new List<byte>();
+        o.AddRange(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+        o.AddRange(new byte[] { (byte)w, (byte)(w >> 8), (byte)h, (byte)(h >> 8), 0xF6, 0, 0 });
+        for (int i = 0; i < 128; i++) { o.Add((byte)(i * 2)); o.Add((byte)(255 - i)); o.Add((byte)i); }
+        for (int f = 0; f < frames; f++)
+        {
+            var idx = new List<byte>();
+            var rows = Enumerable.Range(0, h);
+            if (interlaced) rows = rows.Where(y => y % 8 == 0).Concat(rows.Where(y => y % 8 == 4)).Concat(rows.Where(y => y % 4 == 2)).Concat(rows.Where(y => y % 2 == 1)).ToList();
+            foreach (var y in rows) for (int x = 0; x < w; x++) idx.Add(Pixel(x, y, f));
+            Frame(o, 0, 0, w, h, interlaced, 0, -1, 5, idx);
+        }
+        o.Add(0x3B);
+        return o.ToArray();
+    }
+
+    public static void Frame(List<byte> o, int x, int y, int w, int h, bool interlaced, int disposal, int transparent, int hundredths, List<byte> idx)
+    {
+        o.AddRange(new byte[] { 0x21, 0xF9, 4, (byte)(disposal << 2 | (transparent >= 0 ? 1 : 0)), (byte)hundredths, 0, (byte)Math.Max(transparent, 0), 0 });
+        o.AddRange(new byte[] { 0x2C, (byte)x, (byte)(x >> 8), (byte)y, (byte)(y >> 8), (byte)w, (byte)(w >> 8), (byte)h, (byte)(h >> 8), (byte)(interlaced ? 0x40 : 0), 7 });
+        var bytes = new List<byte>();
+        int acc = 0, count = 0, size = 8;
+        Action<int> put = c => { acc |= c << count; count += size; while (count >= 8) { bytes.Add((byte)acc); acc >>= 8; count -= 8; } };
+        var dict = new Dictionary<int, int>();
+        int avail = 130, cur = idx[0];
+        put(128);
+        for (int i = 1; i < idx.Count; i++)
+        {
+            int key = cur << 8 | idx[i], code;
+            if (dict.TryGetValue(key, out code)) { cur = code; continue; }
+            put(cur);
+            if (avail < 4096) { dict[key] = avail; if (avail == 1 << size && size < 12) size++; avail++; }
+            else { put(128); dict.Clear(); avail = 130; size = 8; }
+            cur = idx[i];
+        }
+        put(cur);
+        put(129);
+        if (count > 0) bytes.Add((byte)acc);
+        for (int i = 0; i < bytes.Count; i += 255) { int n = Math.Min(255, bytes.Count - i); o.Add((byte)n); o.AddRange(bytes.GetRange(i, n)); }
+        o.Add(0);
+    }
+}
+
 class FakeInput : IScreenInput
 {
     public readonly List<string> Log = new List<string>();
@@ -333,6 +383,58 @@ static class Program
             }
         }
         return path;
+    }
+
+    static void TestGifs(string root)
+    {
+        foreach (var lace in new[] { false, true })
+        {
+            var g = GifPlayer.Open(Gif.Make(300, 200, 3, lace));
+            bool same = g != null && g.FrameCount == 3 && g.Width == 300 && g.Height == 200;
+            for (int f = 0; same && f < 4; f++) // the fourth is the first again
+            {
+                same = g.Next() == 50;
+                for (int y = 0; same && y < 200; y++)
+                    for (int x = 0; same && x < 300; x++)
+                    {
+                        int c = Gif.Pixel(x, y, f % 3), o = (y * 300 + x) * 4;
+                        same = g.Pixels[o] == c && g.Pixels[o + 1] == 255 - c && g.Pixels[o + 2] == c * 2 && g.Pixels[o + 3] == 255;
+                    }
+            }
+            Check(same, "Every pixel of " + (lace ? "an interlaced" : "a") + " GIF is right, and it starts over at the end");
+        }
+
+        // A 4×1 picture: all 10; pixel 0 becomes 20 and is put back; pixel 1 becomes 30 and is cleared; pixel 2 becomes 40, pixel 3 see-through.
+        var o2 = new List<byte>(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+        o2.AddRange(new byte[] { 4, 0, 1, 0, 0xF6, 0, 0 });
+        for (int i = 0; i < 128; i++) o2.AddRange(new byte[] { 0, 0, (byte)i });
+        Gif.Frame(o2, 0, 0, 4, 1, false, 1, -1, 0, new List<byte> { 10, 10, 10, 10 });
+        Gif.Frame(o2, 0, 0, 1, 1, false, 3, -1, 10, new List<byte> { 20 });
+        Gif.Frame(o2, 1, 0, 1, 1, false, 2, -1, 10, new List<byte> { 30 });
+        Gif.Frame(o2, 2, 0, 9, 1, false, 0, 99, 10, new List<byte> { 40, 99, 1, 1, 1, 1, 1, 1, 1 });
+        o2.Add(0x3B);
+        var p = GifPlayer.Open(o2.ToArray());
+        Func<string> row = () => { int d = p.Next(); return d + ":" + string.Join(",", Enumerable.Range(0, 4).Select(i => p.Pixels[i * 4 + 3] == 0 ? "-" : p.Pixels[i * 4].ToString()).ToArray()); };
+        Check(row() == "100:10,10,10,10" && row() == "100:20,10,10,10" && row() == "100:10,30,10,10" && row() == "100:10,-,40,10" && row() == "100:10,10,10,10",
+              "Partial frames, clearing, putting back and see-through pixels work, also past the edge");
+
+        // Files from other people can be damaged or made to cause trouble: never an exception, never endless.
+        var good = Gif.Make(60, 50, 4, false);
+        var rnd = new Random(7);
+        var sw = Stopwatch.StartNew();
+        string trouble = null;
+        for (int i = 0; i < 3000 && trouble == null; i++)
+        {
+            var bad = (byte[])good.Clone();
+            if (i % 3 == 0) Array.Resize(ref bad, rnd.Next(bad.Length));
+            else for (int k = 0; k < 1 + i % 20; k++) bad[rnd.Next(i % 2 == 0 ? 460 : bad.Length)] = (byte)rnd.Next(256);
+            try { var g = GifPlayer.Open(bad); if (g != null) for (int k = 0; k < Math.Min(g.FrameCount, 5) + 1; k++) g.Next(); }
+            catch (Exception ex) { trouble = ex.GetType().Name + " " + ex.StackTrace; }
+        }
+        Check(trouble == null, "3000 damaged GIFs do no harm (" + sw.ElapsedMilliseconds + " ms) " + trouble);
+        var giant = (byte[])good.Clone();
+        giant[6] = giant[7] = giant[8] = giant[9] = 255;
+        Check(GifPlayer.Open(giant) == null, "One that claims to be 65535 × 65535 is refused");
     }
 
     static int Main()
@@ -724,6 +826,52 @@ static class Program
               && File.ReadAllText(Path.Combine(got, "readme.txt")) == "hello", "Folder arrives unpacked, every file intact, subfolders kept");
         Check(!File.Exists(got + ".zip"), "…and the temporary zip is cleaned up");
         Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFolder).FileState) == "done", 3000), "Alice sees it as sent");
+
+        Console.WriteLine("Buttons while controlling a screen");
+        var bar = new EdgeBar();
+        long clock = 0;
+        Func<double, double, bool, int, bool> rest = (x, y, held, ms) => { for (int i = 0; i < ms; i += 50) { clock += 50; bar.Update(x, y, true, held, 3, 70, 230, clock); } return bar.Visible; };
+        bar.Show(clock, 3000);
+        Check(rest(0, 500, false, 2500) && !rest(0, 500, false, 600), "They show at first, then go away");
+        Check(!rest(0, 1, false, 150) && !rest(0, 300, false, 100) && !rest(700, 0, false, 2000) && !rest(0, 0, true, 2000), "Passing the edge, the corners and dragging don't bring them back");
+        Check(rest(0, 0, false, 400) && rest(100, 40, false, 5000) && !rest(0, 200, false, 1000), "Resting at the top middle does, and they stay while the pointer is on them");
+
+        Console.WriteLine("Links");
+        Func<string, string> marked = t => string.Concat(Util.SplitLinks(t).Select(p => p.Value ? "[" + p.Key + "]" : p.Key).ToArray());
+        Check(marked("see https://a.ir/x?y=1, and (www.b.com).") == "see [https://a.ir/x?y=1], and ([www.b.com])." && marked("نقشه: http://a.ir/نقشه، ممنون") == "نقشه: [http://a.ir/نقشه]، ممنون"
+              && marked("https://a.ir https://b.ir") == "[https://a.ir] [https://b.ir]", "Links are found without the punctuation after them");
+        Check(!Util.HasLink("no link, file.txt, javascript:alert(1) or file://server/x") && !Util.HasLink(null) && marked("www.") == "www.", "Other text isn't turned into links");
+
+        Console.WriteLine("GIFs");
+        TestGifs(root);
+        var gifData = Gif.Make(40, 30, 6, false);
+        var gifFile = Path.Combine(root, "party.gif");
+        File.WriteAllBytes(gifFile, gifData);
+        Check(a.Run(() => a.Svc.Gifs.Add(gifFile, null)) == null && a.Run(() => a.Svc.Gifs.Items.Count) == 1, "Alice adds a GIF to her library");
+        a.Do(() => a.Svc.SendGif(aToB, a.Svc.Gifs.Items[0]));
+        ChatMessage gifMsg = null;
+        Check(WaitUntil(() => (gifMsg = b.Run(() => bobConv.Messages.LastOrDefault(m => m.IsGif))) != null && b.Run(() => gifMsg.ShowGif), 8000), "It arrives and shows without clicking Accept, though Bob's PC asks for files");
+        Check(b.Run(() => gifMsg.FileName == "party.gif" && gifMsg.LocalPath.StartsWith(b.Svc.Gifs.ReceivedDir) && !gifMsg.ShowFileCard && !gifMsg.IsNewFile) && Hash(b.Run(() => gifMsg.LocalPath)) == Hash(gifFile), "…intact, under its own name, and not in the downloads folder");
+        Check(b.Run(() => b.Svc.Gifs.Find(gifMsg.LocalPath)) == null, "It isn't in Bob's library yet");
+        Check(b.Run(() => b.Svc.Gifs.Add(gifMsg.LocalPath, gifMsg.FileName) ?? b.Svc.Gifs.Add(gifMsg.LocalPath, null)) == null && b.Run(() => b.Svc.Gifs.Items.Count == 1 && b.Svc.Gifs.Find(gifMsg.LocalPath) != null), "Bob saves it; saving it twice keeps one");
+        Check(b.Run(() => new GifLibrary(b.Svc.Store).Items.Count(i => i.Name == "party.gif")) == 1, "The library is still there after a restart");
+        b.Do(() => b.Svc.SendGif(bobConv, b.Svc.Gifs.Items[0]));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Any(m => m.IsGif && !m.Mine && m.ShowGif)), 8000), "Bob sends it back from his library");
+        a.Do(() => a.Svc.Forward(aToB.Messages.First(m => m.IsGif && m.Mine), new List<Conversation> { aToB }));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().IsGif && bobConv.Messages.Last().Forwarded != null && bobConv.Messages.Last().FileName == "party.gif" && bobConv.Messages.Last().ShowGif), 8000), "A forwarded GIF keeps its name");
+        b.Do(() => b.Svc.Gifs.Remove(b.Svc.Gifs.Items[0]));
+        Check(b.Run(() => b.Svc.Gifs.Items.Count == 0 && bobConv.Messages.Where(m => m.IsGif).All(m => File.Exists(m.LocalPath))), "Removing it from the library leaves the messages alone");
+        b.Do(() => b.Svc.Settings.AutoGifs = false);
+        a.Do(() => a.Svc.SendGif(aToB, a.Svc.Gifs.Items[0]));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().IsGif && bobConv.Messages.Last().FileState == "offered" && bobConv.Messages.Last().ShowFileCard), 5000), "With the setting off, a GIF asks first like other files");
+        b.Do(() => { b.Svc.DeclineFile(bobConv.Messages.Last()); b.Svc.Settings.AutoGifs = null; });
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.Mine && m.IsFile).HasGifStatus), 3000), "…and Alice sees it was declined");
+        var fakeGif = MakeFile(root, "fake.gif", 5000);
+        var bigGif = MakeFile(root, "big.gif", GifPlayer.MaxBytes + 1);
+        Check(a.Run(() => a.Svc.Gifs.Add(fakeGif, null) != null && a.Svc.Gifs.Add(bigGif, null) != null && a.Svc.Gifs.Items.Count == 1), "Files that aren't GIFs, and ones over 10 MB, aren't added");
+        a.Do(() => a.Svc.SendFile(aToB, bigGif));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().FileName == "big.gif" && bobConv.Messages.Last().FileState == "offered"), 5000), "A GIF over 10 MB is an ordinary file");
+        b.Do(() => b.Svc.DeclineFile(bobConv.Messages.Last()));
 
         Console.WriteLine("Auto-accept");
         b.Do(() => { b.Svc.Settings.AutoAcceptFiles = true; b.Svc.Settings.AutoAcceptMaxMB = 1; });

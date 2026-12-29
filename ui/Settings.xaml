@@ -115,6 +115,8 @@
             </WrapPanel>
             <TextBlock Style="{StaticResource Hint}" Text="Bigger files, and programs or scripts (.exe, .bat, .ps1…), still ask first."/>
           </StackPanel>
+          <CheckBox x:Name="AutoGifsBox" Content="Receive GIFs up to 10 MB without asking" Margin="0,0,0,10"/>
+          <CheckBox x:Name="PlayGifsBox" Content="Play GIFs automatically (otherwise only under the pointer)" Margin="0,0,0,10"/>
           <CheckBox x:Name="StartupBox" Content="Start Pejvak Messenger when I sign in to Windows" Margin="0,0,0,10"/>
           <CheckBox x:Name="DarkBox" Content="Dark theme"/>
         </StackPanel>

@@ -35,6 +35,10 @@ namespace Hallway
         public bool AutoAcceptFiles { get; set; }
         /// Size limit for auto-accept in MB: 0 = any size, null = default (1 GB).
         public int? AutoAcceptMaxMB { get; set; }
+        /// GIFs up to 10 MB arrive without asking, like text (null = on).
+        public bool? AutoGifs { get; set; }
+        /// GIFs in view play by themselves (null = on); otherwise only under the pointer.
+        public bool? PlayGifs { get; set; }
         /// Show the window minimised in the taskbar when a message arrives while it's hidden (null = on).
         public bool? TaskbarOnMessage { get; set; }
         // screen sharing

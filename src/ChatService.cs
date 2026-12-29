@@ -74,6 +74,16 @@ namespace Hallway
         {
             Store = store;
             this.post = post;
+            Gifs = new GifLibrary(store);
+        }
+
+        public readonly GifLibrary Gifs;
+
+        /// Sends a GIF from the library.
+        public ChatMessage SendGif(Conversation c, SavedGif g)
+        {
+            Gifs.Used(g);
+            return SendFile(c, g.Path, null, g.Name);
         }
 
         public string MyId { get { return Settings.Id; } }
@@ -814,7 +824,7 @@ namespace Hallway
         {
             if (m == null) return "";
             if (m.Kind == "deleted") return m.Mine ? "You deleted a message" : "Message deleted";
-            var s = m.Kind == "file" ? "📎 " + m.FileTitle : (m.Text ?? "");
+            var s = m.IsGif ? "GIF" : m.Kind == "file" ? "📎 " + m.FileTitle : (m.Text ?? "");
             s = s.Replace('\r', ' ').Replace('\n', ' ').Trim();
             return s.Length > 140 ? s.Substring(0, 140) + "…" : s;
         }
@@ -1042,7 +1052,7 @@ namespace Hallway
                 }
                 else if (m.Kind == "file" && m.CanOpen && t.CanSendFiles && (t.Kind == ConvKind.Saved || t.IsOnline))
                 {
-                    if (SendFile(t, m.LocalPath, origin) != null) sent++;
+                    if (SendFile(t, m.LocalPath, origin, m.IsGif ? m.FileName : null) != null) sent++; // library files have made-up names
                 }
             }
             return sent;
@@ -1835,7 +1845,7 @@ namespace Hallway
         public void SendFile(Conversation c, string path) { SendFile(c, path, null); }
 
         /// Sends a file, or a folder (zipped automatically and unpacked on arrival).
-        public ChatMessage SendFile(Conversation c, string path, string forwardedFrom)
+        public ChatMessage SendFile(Conversation c, string path, string forwardedFrom, string name = null)
         {
             if (c == null || !c.CanSendFiles || string.IsNullOrEmpty(path)) return null;
             if (Directory.Exists(path)) return SendFolder(c, path, forwardedFrom);
@@ -1845,7 +1855,7 @@ namespace Hallway
             var m = new ChatMessage
             {
                 Id = Util.NewId(), ConvId = c.Id, Kind = "file", FromId = MyId, FromName = Settings.Name, Mine = true,
-                Time = DateTime.Now, XferId = Util.NewId(), FileName = fi.Name, FileSize = fi.Length, LocalPath = fi.FullName,
+                Time = DateTime.Now, XferId = Util.NewId(), FileName = name ?? fi.Name, FileSize = fi.Length, LocalPath = fi.FullName,
                 Forwarded = forwardedFrom
             };
             if (c.Kind == ConvKind.Saved)
@@ -1989,6 +1999,7 @@ namespace Hallway
         /// Auto-accept is on, the file is within the size limit, and it isn't a program or script.
         bool ShouldAutoAccept(ChatMessage m)
         {
+            if (m.IsGif && (Settings.AutoGifs ?? true) && Gifs.HasRoom(m.FileSize)) return true;
             if (!Settings.AutoAcceptFiles) return false;
             if (!m.IsFolder && Util.IsRisky(m.FileName)) return false;
             long limitMB = Settings.AutoAcceptMaxMB ?? 1024;
@@ -1998,7 +2009,7 @@ namespace Hallway
         public void AcceptFile(ChatMessage m)
         {
             if (m == null || m.Mine || m.FileState != "offered") return;
-            var dir = DownloadDir();
+            var dir = m.AutoAccepting && m.IsGif ? Gifs.ReceivedDir : DownloadDir();
             string path;
             try
             {
@@ -2161,7 +2172,7 @@ namespace Hallway
         {
             m.Error = err;
             m.FileState = state;
-            if (state == "done" && !m.Mine) MarkNewFile(m);
+            if (state == "done" && !m.Mine && !m.IsGif) MarkNewFile(m);
             if (state == "done" || state == "failed" || state == "declined" || state == "cancelled")
             {
                 transfers.Remove(m.XferId);

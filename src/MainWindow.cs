@@ -155,6 +155,8 @@ namespace Hallway
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
             InitUpdates();
+            InitGifs();
+            EmojiText.OpenLink = OpenLink;
             InitEmoji();
             InitSocial();
             // Reaching the top of a chat loads the earlier messages by itself.
@@ -1189,6 +1191,8 @@ namespace Hallway
                 var link = Util.FindLinks(m.Text).FirstOrDefault();
                 if (link != null) AddItem(msgMenu, "Open link", () => OpenLink(link));
             }
+            if (m.ShowGif) AddGifItems(msgMenu, m);
+            if (m.ShowGif && m.CanCancel && m.FileState != "shared") AddItem(msgMenu, "Cancel sending", () => svc.CancelFile(m));
             if (m.IsFile && m.CanOpen)
             {
                 AddItem(msgMenu, "Open", () => OpenFile(m.LocalPath, false));
@@ -1550,9 +1554,7 @@ namespace Hallway
             if (popup && tray != null)
             {
                 var title = c.Kind == ConvKind.Person ? m.FromName : m.FromName + " in " + c.Title;
-                var body = m.IsFile
-                    ? (m.AutoAccepting ? "Sending you " : "Wants to send you ") + m.FileTitle + " (" + m.FileSizeText + ")"
-                    : m.Text;
+                var body = m.NotifyText;
                 tray.Show(title, body, c);
             }
             else if (svc.Settings.Sounds) Sound.Play();
@@ -1782,7 +1784,7 @@ namespace Hallway
                 var m = Message;
                 if (m.IsSystem) return m.Text ?? "";
                 var who = m.Mine ? "You" : m.FromName;
-                var what = m.IsDeleted ? "This message was deleted" : m.IsFile ? "File " + m.FileName : m.Text;
+                var what = m.IsDeleted ? "This message was deleted" : m.IsGif ? "GIF " + m.FileName : m.IsFile ? "File " + m.FileName : m.Text;
                 return who + ": " + what + ", " + m.TimeText;
             }
 

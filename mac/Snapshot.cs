@@ -126,6 +126,16 @@ namespace Hallway
             svc.DemoAdd(saved, new ChatMessage { Id = Util.NewId(), Kind = "text", Mine = true, Text = "Wifi password for guests: ask Reception", Time = yesterday.AddHours(1), FromId = svc.MyId });
 
             if (!Platform.IsMac) svc.ScreenCapture = new DemoCapture();
+            if (view.StartsWith("gif"))
+            {
+                var gifs = Directory.GetFiles(Environment.GetEnvironmentVariable("PEJVAK_DEMO_GIFS"), "*.gif");
+                foreach (var g in gifs) svc.Gifs.Add(g, null);
+                svc.DemoAdd(m, FileMsg(svc, false, maryam, "party.gif", new FileInfo(gifs[0]).Length, "done", gifs[0], now.AddMinutes(-9), maryam.Name));
+                svc.DemoAdd(m, FileMsg(svc, true, null, "ok.gif", new FileInfo(gifs[1]).Length, "waiting", gifs[1], now.AddMinutes(-8), maryam.Name));
+                svc.DemoAdd(m, Msg(maryam, "نقشه اینجاست: https://pejvakshop.ir/plans، ممنون 🙏", now.AddMinutes(-7)));
+                svc.DemoAdd(m, Mine(svc, "Thanks! See www.pejvakshop.ir/plans?floor=2 (page 3).", now.AddMinutes(-6)));
+                svc.DemoAdd(m, Msg(maryam, "https://pejvakshop.ir/a/very/long/address/that/goes/on/and/on/and/on/and/needs/more/than/one/line/to/be/shown", now.AddMinutes(-5)));
+            }
             ChatMessage liveScreen = null;
             bool screenView = view == "screen" || view == "viewer" || view == "picker" || view == "sharebar";
             if (screenView)
@@ -147,6 +157,8 @@ namespace Hallway
             Conversation open;
             switch (screenView ? "reply" : view)
             {
+                case "gif":
+                case "gifs":
                 case "persian": open = m; break;
                 case "group": open = group; break;
                 case "select":
@@ -184,6 +196,7 @@ namespace Hallway
                     if (view == "settings") { Dialogs.RenderTo = outPath; await Dialogs.Settings(win, svc, null); }
                     else if (view == "whatsnew") { Dialogs.RenderTo = outPath; await WhatsNew.Show(win, Changelog.BuiltIn()); }
                     else if (view == "newchannel") { Dialogs.RenderTo = outPath; await Dialogs.NewConversation(win, svc, true); }
+                    else if (view == "gifs") await RenderWindow(new Window { Width = 384, SizeToContent = SizeToContent.Height, Content = new Border { Padding = new Thickness(14), Child = win.DemoGifContent() } }.Res(Window.BackgroundProperty, "Card") as Window, outPath);
                     else if (view == "emoji") await RenderWindow(new Window { Width = 380, SizeToContent = SizeToContent.Height, Content = new Border { Padding = new Thickness(14), Child = win.DemoEmojiContent() } }.Res(Window.BackgroundProperty, "Card") as Window, outPath);
                     else if (view == "picker") { Dialogs.RenderTo = outPath; await ScreenPicker.Pick(win, svc, svc.Screens(), mc); }
                     else if (view == "viewer")

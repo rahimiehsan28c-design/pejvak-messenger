@@ -248,14 +248,30 @@ namespace Hallway
             if (box.IsLoaded) Build(box);
         }
 
+        /// Opens a link that was clicked in a message.
+        public static System.Action<string> OpenLink;
+
         static void Build(RichTextBox box)
         {
             var text = GetText(box) ?? "";
             double fs = box.FontSize;
             var p = new Paragraph { Margin = new Thickness(0), LineHeight = double.NaN };
             var measure = new TextBlock { FontFamily = box.FontFamily, FontSize = fs, FontWeight = box.FontWeight, TextWrapping = TextWrapping.Wrap };
-            foreach (var part in Emoji.Split(text))
+            var msg = box.DataContext as ChatMessage;
+            foreach (var piece in Util.SplitLinks(text).SelectMany(k => k.Value ? new[] { new KeyValuePair<string, bool?>(k.Key, null) }
+                                                                              : Emoji.Split(k.Key).Select(x => new KeyValuePair<string, bool?>(x.Key, x.Value))))
             {
+                if (piece.Value == null)
+                {
+                    var url = piece.Key;
+                    var link = new Hyperlink(new Run(url)) { Cursor = Cursors.Hand, ToolTip = "Open in your browser" };
+                    if (msg != null && msg.AccentBubble) link.SetBinding(TextElement.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = box }); else link.SetResourceReference(TextElement.ForegroundProperty, "Accent");
+                    link.Click += (s, e) => { if (OpenLink != null) OpenLink(url); };
+                    p.Inlines.Add(link);
+                    measure.Inlines.Add(new Run(url));
+                    continue;
+                }
+                var part = new KeyValuePair<string, bool>(piece.Key, piece.Value.Value);
                 var pic = part.Value ? ColorEmoji.Picture(part.Key, fs, InMessage) : null;
                 if (pic == null)
                 {

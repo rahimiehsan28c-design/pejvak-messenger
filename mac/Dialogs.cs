@@ -455,8 +455,12 @@ namespace Hallway
             Action syncAuto = () => { autoOptions.IsEnabled = autoAccept.IsChecked == true; autoOptions.Opacity = autoAccept.IsChecked == true ? 1 : 0.45; };
             autoAccept.IsCheckedChanged += (s, e) => syncAuto();
             syncAuto();
+            var autoGifs = UI.Check("Receive GIFs up to 10 MB without asking", st.AutoGifs ?? true);
+            var playGifs = UI.Check("Play GIFs automatically (otherwise only under the pointer)", st.PlayGifs ?? true);
             body.Children.Add(autoAccept);
             body.Children.Add(autoOptions);
+            body.Children.Add(autoGifs);
+            body.Children.Add(playGifs);
 
             // Screen sharing
             body.Children.Add(UI.Label("Screen sharing"));
@@ -548,6 +552,8 @@ namespace Hallway
             st.ReadReceipts = receipts.IsChecked == true;
             st.TaskbarOnMessage = dock.IsChecked == true;
             st.AutoAcceptFiles = autoAccept.IsChecked == true;
+            st.AutoGifs = autoGifs.IsChecked == true;
+            st.PlayGifs = GifView.AutoPlay = playGifs.IsChecked == true;
             var chip = autoChips.FirstOrDefault(rb => rb.IsChecked == true);
             st.AutoAcceptMaxMB = chip != null ? int.Parse((string)chip.Tag, CultureInfo.InvariantCulture) : 1024;
             st.StartWithWindows = startup.IsChecked == true;

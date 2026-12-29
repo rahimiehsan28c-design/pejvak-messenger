@@ -36,7 +36,7 @@ if "%~1"=="" (
 if errorlevel 1 (echo. & echo BUILD FAILED & exit /b 1)
 
 "%FW%\csc.exe" /nologo /target:exe /optimize+ /out:"%OUT%\EngineTest.exe" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  src\Util.cs src\Net.cs src\Models.cs src\Storage.cs src\ChatService.cs src\ScreenShare.cs src\Emoji.cs src\Contacts.cs src\RemoteControl.cs src\Social.cs src\Dates.cs src\Updater.cs src\UpdateKey.cs src\SigningKey.cs tests\EngineTest.cs
+  src\Util.cs src\Net.cs src\Models.cs src\Storage.cs src\ChatService.cs src\ScreenShare.cs src\Emoji.cs src\Contacts.cs src\RemoteControl.cs src\Social.cs src\Dates.cs src\Gifs.cs src\Updater.cs src\UpdateKey.cs src\SigningKey.cs tests\EngineTest.cs
 if errorlevel 1 (echo. & echo TEST BUILD FAILED & exit /b 1)
 
 copy /y allow-firewall.cmd "%OUT%\" >nul

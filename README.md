@@ -60,6 +60,11 @@ for updates. Everyone running Pejvak Messenger on the office network finds each 
   sees the new text marked "edited"
 - **Files in groups, channels and Everyone:** each person online gets the file offer and downloads it from you;
   your message shows how many have. (Like one-to-one files, you need to be online while they download)
+- **GIFs:** the **GIF** button next to the emoji button opens your own library: add GIFs from your PC, click one to send
+  it. They play in the chat, only while in view and while Pejvak is the active window. Right-click one someone sent →
+  *Save to my GIFs*. GIFs up to 10 MB arrive without asking; bigger ones are ordinary files. Both that and automatic
+  playing can be turned off in Settings. Everything stays on the office network; there's no online GIF search
+- **Links** in messages open in the browser with a click
 - **Must-read announcements:** in a group, channel or Everyone, click the megaphone next to the emoji button before
   sending. Everyone gets a pop-up with **Got it**; you see "Read by 3 of 8" under the message (hover for who has
   and who hasn't)
@@ -77,7 +82,8 @@ for updates. Everyone running Pejvak Messenger on the office network finds each 
   **Take back control**; stopping sharing ends it too, and any keys you were holding are released. Requests are
   declined automatically while they're Busy. Windows PCs can be controlled (from Windows, Mac or Linux); Macs and
   Linux PCs can control others but can't be controlled yet. On a Mac, ⌘ works as Ctrl on the Windows PC.
-  Windows doesn't allow any program to press Ctrl+Alt+Del or type into programs running as administrator
+  Windows doesn't allow any program to press Ctrl+Alt+Del or type into programs running as administrator.
+  While you control, their screen fills yours and the buttons hide: rest the pointer at the top middle to get them back
 - **One-step remote control** (version 1.10): the mouse button at the top of a one-to-one chat asks to see *and* control
   their computer in one go. They get one question; if they allow it, their screen opens on yours already under control.
   That yes covers that one time: after they take back control or stop sharing, they're asked again. The two-step way

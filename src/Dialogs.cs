@@ -176,6 +176,10 @@ namespace Hallway
             var autoOptions = F<StackPanel>(w, "AutoAcceptOptions");
             var autoChips = new[] { F<RadioButton>(w, "AutoAny"), F<RadioButton>(w, "Auto100"), F<RadioButton>(w, "Auto1G") };
             autoAccept.IsChecked = st.AutoAcceptFiles;
+            var autoGifs = F<CheckBox>(w, "AutoGifsBox");
+            var playGifs = F<CheckBox>(w, "PlayGifsBox");
+            autoGifs.IsChecked = st.AutoGifs ?? true;
+            playGifs.IsChecked = st.PlayGifs ?? true;
             int limit = st.AutoAcceptMaxMB ?? 1024;
             (autoChips.FirstOrDefault(rb => (string)rb.Tag == limit.ToString(CultureInfo.InvariantCulture)) ?? autoChips[2]).IsChecked = true;
             Action syncAuto = () =>
@@ -317,6 +321,8 @@ namespace Hallway
                 st.ReadReceipts = receipts.IsChecked == true;
                 st.TaskbarOnMessage = taskbar.IsChecked == true;
                 st.AutoAcceptFiles = autoAccept.IsChecked == true;
+                st.AutoGifs = autoGifs.IsChecked == true;
+                st.PlayGifs = GifView.AutoPlay = playGifs.IsChecked == true;
                 var chip = autoChips.FirstOrDefault(rb => rb.IsChecked == true);
                 st.AutoAcceptMaxMB = chip != null ? int.Parse((string)chip.Tag, CultureInfo.InvariantCulture) : 1024;
                 var mon = monitorChips.FirstOrDefault(rb => rb.IsChecked == true);

@@ -351,7 +351,7 @@ namespace Hallway
         public string FromId { get; set; }
         public string FromName { get; set; }
         string text;
-        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsPlainText", "SystemText"); } }
+        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsRich", "IsPlainText", "SystemText"); } }
         public DateTime Time { get; set; }
         public bool Mine { get; set; }
         public bool ShowSender { get; set; }
@@ -530,11 +530,11 @@ namespace Hallway
         public string FileState
         {
             get { return fileState; }
-            set { if (Set(ref fileState, value)) Raise("FileStatus", "FileStatusSep", "CanAccept", "CanCancel", "CanOpen", "ShowProgress", "HasActions", "ShowThumb"); }
+            set { if (Set(ref fileState, value)) Raise("FileStatus", "FileStatusSep", "CanAccept", "CanCancel", "CanOpen", "ShowProgress", "HasActions", "ShowThumb", "ShowGif", "ShowFileCard", "GifStatus", "HasGifStatus"); }
         }
-        public double Progress { get { return progress; } set { if (Set(ref progress, value)) Raise("FileStatus"); } }
+        public double Progress { get { return progress; } set { if (Set(ref progress, value)) Raise("FileStatus", "GifStatus"); } }
         public string SpeedText { get { return speedText; } set { if (Set(ref speedText, value ?? "")) Raise("FileStatus"); } }
-        public string LocalPath { get { return localPath; } set { if (Set(ref localPath, value)) Raise("CanOpen", "HasActions", "ShowThumb"); } }
+        public string LocalPath { get { return localPath; } set { if (Set(ref localPath, value)) Raise("CanOpen", "HasActions", "ShowThumb", "ShowGif", "ShowFileCard"); } }
         public string Error { get { return error; } set { if (Set(ref error, value)) Raise("FileStatus", "FileStatusSep"); } }
         public bool ShowDay { get { return showDay; } set { Set(ref showDay, value); } }
         public bool Highlight { get { return highlight; } set { Set(ref highlight, value); } }
@@ -563,12 +563,31 @@ namespace Hallway
         public string SystemText { get { return IsSystem ? Text : null; } }
         /// Text messages with emoji in them (the Windows app draws those in colour).
         public bool HasEmoji { get { return Kind == "text" && Emoji.Contains(Text); } }
-        public bool IsPlainText { get { return Kind == "text" && !HasEmoji; } }
+        /// Needs more than a plain text box: emoji in colour, or links to click.
+        public bool IsRich { get { return Kind == "text" && (Emoji.Contains(Text) || Util.HasLink(Text)); } }
+        public bool IsPlainText { get { return Kind == "text" && !IsRich; } }
         public bool IsBubble { get { return Kind != "system"; } }
         public bool AccentBubble { get { return Mine && Kind == "text"; } }
         public bool IsRtl { get { return Util.IsRtl(Text); } }
         public bool IsImage { get { return Kind == "file" && Util.MediaKind(FileName) == "photo"; } }
-        public bool ShowThumb { get { return IsImage && (fileState == "done" || fileState == "shared") && !string.IsNullOrEmpty(localPath); } }
+        /// A GIF small enough to play in the chat.
+        public bool IsGif { get { return Kind == "file" && !IsFolder && FileSize <= GifPlayer.MaxBytes && (FileName ?? "").EndsWith(".gif", StringComparison.OrdinalIgnoreCase); } }
+        /// Shown playing, without the file's name and buttons: ones you sent, and ones that have arrived.
+        public bool ShowGif { get { return IsGif && !string.IsNullOrEmpty(localPath) && (Mine || fileState == "done"); } }
+        public bool ShowFileCard { get { return IsFile && !ShowGif; } }
+        /// Under a GIF you sent: only while it's on its way, or when it didn't arrive.
+        public string GifStatus { get { return !ShowGif || fileState == "done" || fileState == "shared" ? "" : fileState == "waiting" ? "Sending…" : FileStatus; } }
+        public bool HasGifStatus { get { return GifStatus.Length > 0; } }
+        /// For notifications.
+        public string NotifyText
+        {
+            get
+            {
+                if (!IsFile) return Text;
+                return AutoAccepting && IsGif ? "Sent a GIF" : (AutoAccepting ? "Sending you " : "Wants to send you ") + FileTitle + " (" + FileSizeText + ")";
+            }
+        }
+        public bool ShowThumb { get { return IsImage && !ShowGif && (fileState == "done" || fileState == "shared") && !string.IsNullOrEmpty(localPath); } }
         public string SenderColor { get { return Util.AvatarColor(FromId); } }
         public string SenderLine { get { return string.IsNullOrEmpty(Origin) ? FromName : Origin; } }
         public string TimeText { get { return Dates.Time(Time); } }

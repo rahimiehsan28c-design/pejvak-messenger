@@ -24,8 +24,8 @@ using WF = System.Windows.Forms;
 [assembly: AssemblyCopyright("Copyright © 2026 Pejvak")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyDescription("Pejvak Messenger, office chat for the local network")]
-[assembly: AssemblyVersion("1.10.0.0")]
-[assembly: AssemblyFileVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
+[assembly: AssemblyFileVersion("1.11.0.0")]
 
 namespace Hallway
 {
@@ -787,6 +787,24 @@ namespace Hallway
     /// Views: chat, persian, group, channel, saved, search, chatsearch, media, photos.
     static class Snapshot
     {
+        /// Lets animations and background loading get somewhere before the picture is taken.
+        static void PumpFor(int ms)
+        {
+            var frame = new DispatcherFrame();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            t.Tick += (s, e) => { t.Stop(); frame.Continue = false; };
+            t.Start();
+            Dispatcher.PushFrame(frame);
+        }
+
+        static void RenderAfter(Application app, FrameworkElement card, Window owner, string outPath)
+        {
+            var host = new Window { Content = card, SizeToContent = SizeToContent.WidthAndHeight, Left = -20000, Top = 0, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
+            host.Show();
+            PumpFor(1500);
+            Render(host, outPath);
+        }
+
         public static int Run(string outPath, bool dark, string viewName)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -908,6 +926,18 @@ namespace Hallway
             savedPlan.Origin = "You · Priya Raman";
             svc.DemoAdd(saved, savedPlan);
 
+            if (viewName.StartsWith("gif"))
+            {
+                var gifs = Directory.GetFiles(Environment.GetEnvironmentVariable("PEJVAK_DEMO_GIFS"), "*.gif");
+                foreach (var g in gifs) svc.Gifs.Add(g, null);
+                foreach (var x in m.Messages.ToList()) if (x.IsFile) m.Messages.Remove(x);
+                svc.DemoAdd(m, File(svc, false, maryam, "party.gif", new FileInfo(gifs[0]).Length, "done", gifs[0], now.AddMinutes(-9), maryam.Name));
+                svc.DemoAdd(m, File(svc, true, null, "ok.gif", new FileInfo(gifs[1]).Length, "waiting", gifs[1], now.AddMinutes(-8), maryam.Name));
+                svc.DemoAdd(m, Msg(maryam, "نقشه اینجاست: https://pejvakshop.ir/plans، ممنون 🙏", now.AddMinutes(-7)));
+                svc.DemoAdd(m, Mine(svc, "Thanks! See www.pejvakshop.ir/plans?floor=2 (page 3).", now.AddMinutes(-6), "delivered"));
+                svc.DemoAdd(m, Msg(maryam, "https://pejvakshop.ir/a/very/long/address/that/goes/on/and/on/and/on/and/needs/more/than/one/line/to/be/shown", now.AddMinutes(-5)));
+            }
+
             ChatMessage liveScreen = null;
             if (viewName == "screen" || viewName == "viewer" || viewName == "picker" || viewName == "sharebar")
             {
@@ -927,6 +957,8 @@ namespace Hallway
                 case "viewer":
                 case "picker":
                 case "sharebar": open = mc; mc.Unread = 0; break;
+                case "gif":
+                case "gifs":
                 case "persian": open = m; break;
                 case "group": open = group; break;
                 case "features":
@@ -1022,6 +1054,8 @@ namespace Hallway
                     else if (viewName == "countdown") WhatsNew.Demo(new PushCountdown("1.11.0", 60, () => true, () => { }, true).W, outPath);
                     else if (viewName == "menu") RenderMenu(MainWindow.DemoMessageMenu(), w, outPath);
                     else if (viewName == "picker") { Dialogs.RenderTo = outPath; ScreenPicker.Pick(w, svc, svc.Screens(), mc); }
+                    else if (viewName == "gifs") RenderAfter(app, mw.DemoGifCard(), w, outPath);
+                    else if (viewName == "gif") { PumpFor(1500); Render(w, outPath); }
                     else if (viewName == "emoji") RenderElement(mw.DemoEmojiCard(), w, outPath);
                     else if (viewName == "emoji-people") RenderElement(mw.DemoEmojiCard(1), w, outPath);
                     else if (viewName == "viewer") ScreenViewer.Demo(svc, liveScreen, outPath);

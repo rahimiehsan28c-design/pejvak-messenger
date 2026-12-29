@@ -478,8 +478,17 @@ namespace Hallway
         string lastClip;
         int lastMoveTick;
         readonly Action<string, bool, string> onAnswer;
-        bool fit = true, full, ended;
+        bool fit = true, full, autoFull, ended;
         WindowState before;
+        Rect beforeRect;
+        // while controlling, the buttons only show when the pointer goes to the top
+        readonly StackPanel tools;
+        readonly Button fullButton;
+        readonly EdgeBar bar = new EdgeBar();
+        readonly DispatcherTimer barTimer;
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        Point pointer;
+        bool pointerInside, pointerPressed;
 
         public ScreenViewer(ChatService svc, ChatMessage m)
         {
@@ -500,13 +509,14 @@ namespace Hallway
             overlayText = new TextBlock { Foreground = Brushes.White, FontSize = 15, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 460 };
             overlay = new Border
             {
+                IsHitTestVisible = false,
                 Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x20, 0x21, 0x24)), CornerRadius = new CornerRadius(12), Padding = new Thickness(22, 14, 22, 14),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = overlayText
             };
             fitButton = ToolButton("Actual size", () => SetFit(!fit));
-            var fullButton = ToolButton("Full screen", ToggleFull);
+            fullButton = ToolButton("Full screen", ToggleFull);
             controlButton = ToolButton("Request control", ToggleControl);
-            var tools = new StackPanel
+            tools = new StackPanel
             {
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 10, 12, 0), Opacity = 0.9, Children = { controlButton, fitButton, fullButton }
@@ -560,6 +570,19 @@ namespace Hallway
             };
             W.PreviewKeyDown += (s, e) => { if (controlling) { SendKey(e, true); e.Handled = true; } };
             W.PreviewKeyUp += (s, e) => { if (controlling) { SendKey(e, false); e.Handled = true; } };
+            W.PreviewMouseMove += (s, e) =>
+            {
+                pointer = e.GetPosition(grid);
+                pointerInside = true;
+                pointerPressed = e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed;
+            };
+            W.MouseLeave += (s, e) => pointerInside = false;
+            barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            barTimer.Tick += (s, e) =>
+            {
+                bar.Update(pointer.X - grid.ActualWidth / 2, pointer.Y, pointerInside, pointerPressed, full ? 3 : 14, 70, 230, clock.ElapsedMilliseconds);
+                tools.Visibility = bar.Visible ? Visibility.Visible : Visibility.Collapsed;
+            };
             W.Deactivated += (s, e) => ReleaseKeys(); // don't leave Alt or Ctrl held down on their computer
             clipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             clipTimer.Tick += (s, e) => PushClipboard();
@@ -573,6 +596,7 @@ namespace Hallway
                 svc.ControlAnswered -= onAnswer;
                 if (controlling) { ReleaseKeys(); svc.StopControlling(msg); }
                 clipTimer.Stop();
+                barTimer.Stop();
                 if (watch != null) watch.Cancel();
             };
         }
@@ -643,7 +667,7 @@ namespace Hallway
             if (ok)
             {
                 SetControlling(true);
-                Toast("You're controlling " + msg.FromName + "'s screen. Their copied text and yours are shared.");
+                Toast("You're controlling " + msg.FromName + "'s screen. Move the mouse to the top middle for the buttons. Copied text is shared.");
                 return;
             }
             bool was = controlling;
@@ -662,15 +686,26 @@ namespace Hallway
             controlling = on;
             controlButton.Content = on ? "Stop control" : "Request control";
             controlButton.Background = on ? new SolidColorBrush(Color.FromRgb(0xEA, 0x6E, 0x01)) : new SolidColorBrush(Color.FromArgb(0xCC, 0x2A, 0x2C, 0x31));
-            image.Cursor = on ? Cursors.Cross : null;
             if (on)
             {
                 lastClip = null;
                 PushClipboard(); // what you copied before is ready to paste over there
                 clipTimer.Start();
                 W.Activate();
+                if (!full) { ToggleFull(); autoFull = true; }
+                tools.HorizontalAlignment = HorizontalAlignment.Center;
+                bar.Show(clock.ElapsedMilliseconds, 3000);
+                barTimer.Start();
             }
-            else { clipTimer.Stop(); keysDown.Clear(); }
+            else
+            {
+                clipTimer.Stop();
+                keysDown.Clear();
+                barTimer.Stop();
+                tools.Visibility = Visibility.Visible;
+                tools.HorizontalAlignment = HorizontalAlignment.Right;
+                if (full && autoFull) ToggleFull();
+            }
         }
 
         void PushClipboard()
@@ -767,7 +802,7 @@ namespace Hallway
                 if (ended) return;
                 image.Source = bmp;
                 if (!fit) { image.Width = bmp.PixelWidth; image.Height = bmp.PixelHeight; }
-                overlay.Visibility = Visibility.Collapsed;
+                if (!toastTimer.IsEnabled) overlay.Visibility = Visibility.Collapsed;
                 if (controlWanted) { controlWanted = false; RequestControl(); }
             }), DispatcherPriority.Render);
         }
@@ -807,18 +842,36 @@ namespace Hallway
         void ToggleFull()
         {
             full = !full;
+            autoFull = false;
+            fullButton.Content = full ? "Exit full screen" : "Full screen";
             if (full)
             {
+                // Exactly the size of the monitor: that's what makes Windows put the taskbar behind it.
                 before = W.WindowState;
+                beforeRect = W.RestoreBounds;
+                var h = new System.Windows.Interop.WindowInteropHelper(W).Handle;
+                var info = new MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MonitorInfo)) };
+                bool known = GetMonitorInfo(MonitorFromWindow(h, 2), ref info);
                 W.WindowStyle = WindowStyle.None;
+                W.ResizeMode = ResizeMode.NoResize;
                 W.WindowState = WindowState.Normal;
-                W.WindowState = WindowState.Maximized;
+                if (known) SetWindowPos(h, IntPtr.Zero, info.Left, info.Top, info.Right - info.Left, info.Bottom - info.Top, 0x24); // no z-order change, frame changed
+                else W.WindowState = WindowState.Maximized;
             }
             else
             {
+                W.WindowState = WindowState.Normal;
                 W.WindowStyle = WindowStyle.SingleBorderWindow;
+                W.ResizeMode = ResizeMode.CanResize;
+                if (!beforeRect.IsEmpty) { W.Left = beforeRect.Left; W.Top = beforeRect.Top; W.Width = beforeRect.Width; W.Height = beforeRect.Height; }
                 W.WindowState = before;
             }
         }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, int flags);
     }
 }

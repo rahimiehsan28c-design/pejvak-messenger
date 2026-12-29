@@ -19,7 +19,7 @@ namespace Hallway
     {
         public const string Name = "Pejvak Messenger";
         /// Shown to colleagues next to your IP address (both apps use the same number).
-        public const string Version = "1.10.0";
+        public const string Version = "1.11.0";
     }
 
     public static class Json
@@ -460,13 +460,26 @@ namespace Hallway
 
         public static List<string> FindLinks(string text)
         {
-            var r = new List<string>();
+            return SplitLinks(text).Where(p => p.Value).Select(p => p.Key).ToList();
+        }
+
+        public static bool HasLink(string text) { return !string.IsNullOrEmpty(text) && SplitLinks(text).Any(p => p.Value); }
+
+        /// The text in pieces, in order; true marks a link.
+        public static List<KeyValuePair<string, bool>> SplitLinks(string text)
+        {
+            var r = new List<KeyValuePair<string, bool>>();
             if (string.IsNullOrEmpty(text)) return r;
+            int at = 0;
             foreach (Match m in LinkRx.Matches(text))
             {
                 var link = m.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '،', '؛');
-                if (link.Length > 7) r.Add(link);
+                if (link.Length <= 7) continue;
+                if (m.Index > at) r.Add(new KeyValuePair<string, bool>(text.Substring(at, m.Index - at), false));
+                r.Add(new KeyValuePair<string, bool>(link, true));
+                at = m.Index + link.Length;
             }
+            if (at < text.Length) r.Add(new KeyValuePair<string, bool>(text.Substring(at), false));
             return r;
         }
 

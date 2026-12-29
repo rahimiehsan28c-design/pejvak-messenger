@@ -8,6 +8,32 @@ using System.Threading.Tasks;
 
 namespace Hallway
 {
+    /// When to show the buttons over a screen being controlled. They'd be in the way of what's under them there, so they
+    /// go away, and come back when the pointer rests at the top edge, in the middle (corners have close buttons).
+    public sealed class EdgeBar
+    {
+        long since = -1, hideAt;
+        public bool Visible { get; private set; }
+
+        public void Show(long now, int ms) { Visible = true; hideAt = now + ms; since = -1; }
+
+        /// x is measured from the middle, y from the top. edge: how close to the top counts; bottom and half: the space
+        /// the buttons take up, where the pointer keeps them open.
+        public void Update(double x, double y, bool inside, bool pressed, double edge, double bottom, double half, long now)
+        {
+            x = Math.Abs(x);
+            if (!Visible)
+            {
+                if (!inside || pressed || y > edge || x > half) { since = -1; return; }
+                if (since < 0) since = now;
+                if (now - since >= 250) Show(now, 800);
+                return;
+            }
+            if (inside && !pressed && y <= bottom && x <= half) hideAt = Math.Max(hideAt, now + 800);
+            if (now >= hideAt) { Visible = false; since = -1; }
+        }
+    }
+
     /// Captures a monitor as a JPEG. Each app supplies its own (Windows: GDI, Mac: screencapture).
     public interface IScreenCapture
     {
