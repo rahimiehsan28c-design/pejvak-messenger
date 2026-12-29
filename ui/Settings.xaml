@@ -14,6 +14,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="26,20,26,22">
         <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock x:Name="VersionText" Foreground="{DynamicResource SubText}" Margin="0,2,0,0"/>
 
         <TextBlock Text="Profile photo" Style="{StaticResource FieldLabel}"/>
         <StackPanel Orientation="Horizontal">
@@ -87,6 +88,12 @@
           </StackPanel>
         </Border>
 
+        <TextBlock Text="Dates" Style="{StaticResource FieldLabel}"/>
+        <WrapPanel>
+          <RadioButton x:Name="DatesPersian" GroupName="dates" Style="{StaticResource Chip}"/>
+          <RadioButton x:Name="DatesWestern" GroupName="dates" Style="{StaticResource Chip}"/>
+        </WrapPanel>
+
         <TextBlock Text="Save received files to" Style="{StaticResource FieldLabel}"/>
         <DockPanel>
           <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
@@ -108,6 +115,8 @@
             </WrapPanel>
             <TextBlock Style="{StaticResource Hint}" Text="Bigger files, and programs or scripts (.exe, .bat, .ps1…), still ask first."/>
           </StackPanel>
+          <CheckBox x:Name="AutoGifsBox" Content="Receive GIFs up to 10 MB without asking" Margin="0,0,0,10"/>
+          <CheckBox x:Name="PlayGifsBox" Content="Play GIFs automatically (otherwise only under the pointer)" Margin="0,0,0,10"/>
           <CheckBox x:Name="StartupBox" Content="Start Pejvak Messenger when I sign in to Windows" Margin="0,0,0,10"/>
           <CheckBox x:Name="DarkBox" Content="Dark theme"/>
         </StackPanel>
@@ -137,6 +146,18 @@
                    Text="Only needed if colleagues are on a different IP range (subnet or VLAN). One per line: a PC's IP (192.168.2.15) or a whole range (192.168.2.0/24 or 192.168.2.10-80). One PC per range is enough: it introduces everyone it finds to each other."/>
         <TextBox x:Name="ExtraBox" Style="{StaticResource Input}" AcceptsReturn="True" Height="66"
                  VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
+
+        <TextBlock Text="Updates" Style="{StaticResource FieldLabel}" Margin="0,18,0,6"/>
+        <CheckBox x:Name="AutoUpdateBox" Content="Update Pejvak Messenger automatically" Margin="0,0,0,4"/>
+        <TextBlock Style="{StaticResource Hint}" Margin="27,0,0,10"
+                   Text="New versions come from other computers on your network, not the internet. They're installed when you restart the app, or while it's closed to the tray and nobody is using the PC. A version pushed to everyone installs after a one-minute countdown, also when this is off."/>
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="UpdateCheck" Content="Check for updates" Style="{StaticResource SecondaryButton}"/>
+          <Button x:Name="WhatsNewButton" Content="What's new" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+          <Button x:Name="PushUpdate" Content="Push to everyone…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
+                  ToolTip="For whoever publishes new versions: send a release to every computer on the network. Needs the update password"/>
+        </StackPanel>
+        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
 
         <TextBlock x:Name="InfoText" Style="{StaticResource Hint}" Margin="0,16,0,0"/>
       </StackPanel>

@@ -17,11 +17,107 @@ using Avalonia.Threading;
 
 namespace Hallway
 {
+    /// Message text whose emoji are drawn a bit larger than the letters, and whose links can be clicked.
+    public static class BigEmoji
+    {
+        public static readonly AttachedProperty<string> TextProperty =
+            AvaloniaProperty.RegisterAttached<SelectableTextBlock, string>("Text", typeof(BigEmoji));
+        public static string GetText(SelectableTextBlock b) { return b.GetValue(TextProperty); }
+        public static void SetText(SelectableTextBlock b, string v) { b.SetValue(TextProperty, v); }
+
+        static BigEmoji()
+        {
+            TextProperty.Changed.AddClassHandler<SelectableTextBlock>((b, e) => Fill(b));
+            TextBlock.FontSizeProperty.Changed.AddClassHandler<SelectableTextBlock>((b, e) => { if (Emoji.Contains(GetText(b))) Fill(b); });
+        }
+
+        /// Opens a link that was clicked in a message.
+        public static Action<string> OpenLink;
+
+        static readonly AttachedProperty<bool> HasLinksProperty = AvaloniaProperty.RegisterAttached<SelectableTextBlock, bool>("HasLinks", typeof(BigEmoji));
+        static readonly Cursor Hand = new Cursor(StandardCursorType.Hand);
+
+        /// The link at this place, or null.
+        internal static string LinkAt(SelectableTextBlock b, Point p)
+        {
+            var hit = b.TextLayout.HitTestPoint(new Point(p.X - b.Padding.Left, p.Y - b.Padding.Top));
+            if (!hit.IsInside) return null;
+            int at = 0;
+            foreach (var part in Util.SplitLinks(GetText(b)))
+            {
+                if (hit.TextPosition >= at && hit.TextPosition < at + part.Key.Length) return part.Value ? part.Key : null;
+                at += part.Key.Length;
+            }
+            return null;
+        }
+
+        static void HandleLinks(SelectableTextBlock b)
+        {
+            if (b.GetValue(HasLinksProperty)) return;
+            b.SetValue(HasLinksProperty, true);
+            string pressed = null;
+            Point at = default;
+            // On the way down, so a click that selects messages (handled by the list) doesn't count.
+            b.AddHandler(InputElement.PointerPressedEvent, (s, e) =>
+            {
+                at = e.GetPosition(b);
+                pressed = e.GetCurrentPoint(b).Properties.IsLeftButtonPressed ? LinkAt(b, at) : null;
+            }, RoutingStrategies.Tunnel);
+            b.AddHandler(InputElement.PointerReleasedEvent, (s, e) =>
+            {
+                var link = pressed;
+                pressed = null;
+                // Not looked up again here: pressing changed the selection, and the text's layout is empty until it's redone.
+                var moved = e.GetPosition(b) - at;
+                if (link != null && string.IsNullOrEmpty(b.SelectedText) && Math.Abs(moved.X) < 5 && Math.Abs(moved.Y) < 5) OpenLink?.Invoke(link);
+            }, RoutingStrategies.Bubble, true);
+            b.PointerMoved += (s, e) =>
+            {
+                if (!b.IsMeasureValid) return;
+                if (LinkAt(b, e.GetPosition(b)) != null) b.Cursor = Hand; else b.ClearValue(InputElement.CursorProperty);
+            };
+        }
+
+        static void Fill(SelectableTextBlock b)
+        {
+            var text = GetText(b);
+            b.Inlines?.Clear();
+            bool links = Util.HasLink(text);
+            if (!links && !Emoji.Contains(text)) { b.Text = text; return; }
+            b.Text = null;
+            if (links) HandleLinks(b);
+            foreach (var piece in Util.SplitLinks(text))
+            {
+                if (!piece.Value) { AddText(b, piece.Key); continue; }
+                var link = new Avalonia.Controls.Documents.Run(piece.Key) { TextDecorations = TextDecorations.Underline };
+                if (!(b.DataContext is ChatMessage m && m.AccentBubble)) link.Bind(Avalonia.Controls.Documents.TextElement.ForegroundProperty, b.GetResourceObservable("Accent"));
+                b.Inlines.Add(link);
+            }
+        }
+
+        static void AddText(SelectableTextBlock b, string text)
+        {
+            foreach (var part in Emoji.Split(text))
+            {
+                var run = new Avalonia.Controls.Documents.Run(part.Key);
+                if (part.Value) run.FontSize = b.FontSize * 1.3;
+                b.Inlines.Add(run);
+            }
+        }
+    }
+
+    /// A heading in the chat list ("Online · 5").
+    public sealed class ListSection : Bindable
+    {
+        string text;
+        public string Text { get { return text; } set { Set(ref text, value); } }
+    }
+
     public partial class MainWindow : Window
     {
         readonly ChatService svc;
         readonly bool demo;
-        readonly ObservableCollection<Conversation> visible = new ObservableCollection<Conversation>();
+        readonly ObservableCollection<object> visible = new ObservableCollection<object>(); // chats, with a ListSection above each group
         readonly Dictionary<Conversation, string> drafts = new Dictionary<Conversation, string>();
         readonly Dictionary<string, string> mentionIds = new Dictionary<string, string>();
         readonly List<ChatMessage> selected = new List<ChatMessage>();
@@ -53,6 +149,12 @@ namespace Hallway
 
             // ---- sidebar
             ConvList.ItemsSource = visible;
+            ConvList.ContainerPrepared += (s, e) =>
+            {
+                bool chat = e.Index < visible.Count && visible[e.Index] is Conversation;
+                e.Container.IsEnabled = chat; // headings can't be clicked or reached with the arrow keys
+                e.Container.Focusable = chat;
+            };
             ConvList.ContextRequested += OnConvListMenu;
             IpLink.Click += (s, e) => { var ip = current?.HeaderIp; if (ip != null) Platform.OpenShares(ip); };
             ConvList.SelectionChanged += (s, e) =>
@@ -159,7 +261,10 @@ namespace Hallway
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
             InitNetBanner();
+            InitUpdates();
             InitEmoji();
+            InitGifs();
+            BigEmoji.OpenLink = OpenLink;
             InitSocial();
             if (svc.Settings.WindowWidth >= 780 && svc.Settings.WindowHeight >= 500)
             {
@@ -270,11 +375,21 @@ namespace Hallway
             return ShowOffline.IsChecked == true || c.IsOnline || c == current || c.HasUnread;
         }
 
+        readonly Dictionary<string, ListSection> sections = new Dictionary<string, ListSection>();
+
         void RefreshList()
         {
             var q = Util.Normalize((SearchBox.Text ?? "").Trim());
-            var list = svc.Conversations.Where(c => Filter(c, q)).ToList();
-            list.Sort(ChatService.CompareForList);
+            var chats = svc.Conversations.Where(c => Filter(c, q)).ToList();
+            chats.Sort(ChatService.CompareForList);
+            var list = new List<object>();
+            foreach (var g in chats.GroupBy(c => c.SectionTitle))
+            {
+                if (!sections.TryGetValue(g.Key, out var head)) sections[g.Key] = head = new ListSection();
+                head.Text = g.Key + " · " + g.Count();
+                list.Add(head);
+                list.AddRange(g);
+            }
             suppressSelection = true;
             try
             {
@@ -315,7 +430,7 @@ namespace Hallway
             if (e.Key == Key.Escape) { SearchBox.Text = ""; RunGlobalSearch(); e.Handled = true; }
             else if (e.Key == Key.Enter)
             {
-                if (visible.FirstOrDefault() is Conversation first) { Open(first); Composer.Focus(); }
+                if (visible.OfType<Conversation>().FirstOrDefault() is Conversation first) { Open(first); Composer.Focus(); }
                 e.Handled = true;
             }
         }
@@ -422,7 +537,7 @@ namespace Hallway
 
         public async void OpenSettings()
         {
-            if (await Dialogs.Settings(this, svc))
+            if (await Dialogs.Settings(this, svc, updater))
             {
                 MacTheme.Apply(svc.Settings.Dark);
                 MacTheme.ApplyFont(svc.Settings.FontName, svc.Settings.FontSize);
@@ -750,6 +865,8 @@ namespace Hallway
                 var link = Util.FindLinks(m.Text).FirstOrDefault();
                 if (link != null) items.Add(Item("Open link", "link", () => OpenLink(link)));
             }
+            if (m.ShowGif) items.Add(GifItem(m));
+            if (m.ShowGif && m.CanCancel && m.FileState != "shared") items.Add(Item("Cancel sending", "stop", () => svc.CancelFile(m)));
             if (m.IsFile && m.CanOpen)
             {
                 items.Add(Item("Open", "open", () => OpenFile(m.LocalPath, false)));
@@ -1208,7 +1325,7 @@ namespace Hallway
             if (svc.Settings.Popups && !(visibleNow && IsActive))
             {
                 var title = c.Kind == ConvKind.Person ? m.FromName : m.FromName + " in " + c.Title;
-                var body = m.IsFile ? (m.AutoAccepting ? "Sending you " : "Wants to send you ") + m.FileTitle + " (" + m.FileSizeText + ")" : m.Text;
+                var body = m.NotifyText;
                 Platform.Notify(title, body, svc.Settings.Sounds);
             }
             else if (svc.Settings.Sounds) Platform.PlaySound("Glass");

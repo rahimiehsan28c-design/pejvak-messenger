@@ -72,6 +72,56 @@ class Node
 }
 
 /// Records what a remote controller does instead of moving the real mouse.
+/// Writes GIFs for the tests, with a full LZW dictionary like real ones have.
+static class Gif
+{
+    public static byte Pixel(int x, int y, int frame) { return (byte)((x * 7 + y * 13 + x * y + frame * 31) & 127); }
+
+    public static byte[] Make(int w, int h, int frames, bool interlaced)
+    {
+        var o = new List<byte>();
+        o.AddRange(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+        o.AddRange(new byte[] { (byte)w, (byte)(w >> 8), (byte)h, (byte)(h >> 8), 0xF6, 0, 0 });
+        for (int i = 0; i < 128; i++) { o.Add((byte)(i * 2)); o.Add((byte)(255 - i)); o.Add((byte)i); }
+        for (int f = 0; f < frames; f++)
+        {
+            var idx = new List<byte>();
+            var rows = Enumerable.Range(0, h);
+            if (interlaced) rows = rows.Where(y => y % 8 == 0).Concat(rows.Where(y => y % 8 == 4)).Concat(rows.Where(y => y % 4 == 2)).Concat(rows.Where(y => y % 2 == 1)).ToList();
+            foreach (var y in rows) for (int x = 0; x < w; x++) idx.Add(Pixel(x, y, f));
+            Frame(o, 0, 0, w, h, interlaced, 0, -1, 5, idx);
+        }
+        o.Add(0x3B);
+        return o.ToArray();
+    }
+
+    public static void Frame(List<byte> o, int x, int y, int w, int h, bool interlaced, int disposal, int transparent, int hundredths, List<byte> idx)
+    {
+        o.AddRange(new byte[] { 0x21, 0xF9, 4, (byte)(disposal << 2 | (transparent >= 0 ? 1 : 0)), (byte)hundredths, 0, (byte)Math.Max(transparent, 0), 0 });
+        o.AddRange(new byte[] { 0x2C, (byte)x, (byte)(x >> 8), (byte)y, (byte)(y >> 8), (byte)w, (byte)(w >> 8), (byte)h, (byte)(h >> 8), (byte)(interlaced ? 0x40 : 0), 7 });
+        var bytes = new List<byte>();
+        int acc = 0, count = 0, size = 8;
+        Action<int> put = c => { acc |= c << count; count += size; while (count >= 8) { bytes.Add((byte)acc); acc >>= 8; count -= 8; } };
+        var dict = new Dictionary<int, int>();
+        int avail = 130, cur = idx[0];
+        put(128);
+        for (int i = 1; i < idx.Count; i++)
+        {
+            int key = cur << 8 | idx[i], code;
+            if (dict.TryGetValue(key, out code)) { cur = code; continue; }
+            put(cur);
+            if (avail < 4096) { dict[key] = avail; if (avail == 1 << size && size < 12) size++; avail++; }
+            else { put(128); dict.Clear(); avail = 130; size = 8; }
+            cur = idx[i];
+        }
+        put(cur);
+        put(129);
+        if (count > 0) bytes.Add((byte)acc);
+        for (int i = 0; i < bytes.Count; i += 255) { int n = Math.Min(255, bytes.Count - i); o.Add((byte)n); o.AddRange(bytes.GetRange(i, n)); }
+        o.Add(0);
+    }
+}
+
 class FakeInput : IScreenInput
 {
     public readonly List<string> Log = new List<string>();
@@ -109,6 +159,187 @@ class FakeScreen : IScreenCapture
 
 static class Program
 {
+    static void Dates_()
+    {
+        Console.WriteLine("Dates");
+        bool was = Dates.Persian;
+        var culture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("fa-IR");
+            Func<string, string> plain = s => s.Replace("\u200F", "");
+            Check(Dates.IsPersian(null) && !Dates.IsPersian("western"), "A PC set to Iran gets Persian dates unless Western is chosen");
+            Dates.Persian = true;
+            var tue = new DateTime(2024, 12, 31, 15, 5, 0);
+            Check(plain(Dates.Full(tue)) == "سه‌شنبه ۱۱ دی ۱۴۰۳", "31 Dec 2024 is سه‌شنبه ۱۱ دی ۱۴۰۳");
+            Check(plain(Dates.Full(new DateTime(2025, 3, 21))) == "جمعه ۱ فروردین ۱۴۰۴", "Nowruz 1404 is جمعه ۱ فروردین");
+            Check(plain(Dates.Full(new DateTime(2025, 3, 20))) == "پنجشنبه ۳۰ اسفند ۱۴۰۳", "The day before is the leap day ۳۰ اسفند");
+            Check(Dates.Day(DateTime.Today) == "امروز" && Dates.Day(DateTime.Today.AddDays(-1)) == "دیروز", "Today and yesterday");
+            Dates.Persian = false;
+            Check(Dates.Full(tue) == "Tuesday, 31 December 2024", "Western dates are English on that PC, not Arabic");
+            Check(Dates.Clock(tue) == "3:05 PM" || Dates.Clock(tue) == "15:05", "Western time");
+            Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            Check(!Dates.IsPersian(null) && Dates.Full(tue).StartsWith("Dienstag"), "Other regions keep their own day names");
+        }
+        finally { Thread.CurrentThread.CurrentCulture = culture; Dates.Persian = was; }
+    }
+
+    static void Updates(string root, Node a, Node b, Node c)
+    {
+        Console.WriteLine("Updates");
+        Check(UpdateInfo.IsNewer("1.10.0", "1.9.0") && !UpdateInfo.IsNewer("1.9.0", "1.10.0") && !UpdateInfo.IsNewer("1.10", "1.10.0"), "1.10.0 is newer than 1.9.0");
+        var log = Changelog.Parse("# x\n## 1.2.0 (2026-12-29)\r\n- یک\n- دو\n\ntext\n## 1.1.0\n- سه\n");
+        Check(log.Count == 2 && log[0].Items.Count == 2 && log[0].DateText == "۸ دی ۱۴۰۵" && log[0].Title.EndsWith("۱.۲.۰") && log[1].Items[0] == "سه", "Persian changelog is read, with Persian dates");
+
+        var exe = new byte[200000];
+        new Random(5).NextBytes(exe);
+        exe[0] = (byte)'M'; exe[1] = (byte)'Z';
+        var good = Updater.HashOf(exe);
+        var oldKey = Updater.PublicKey;
+        using (var key = new System.Security.Cryptography.RSACryptoServiceProvider(2048) { PersistKeyInCsp = false })
+        using (var stranger = new System.Security.Cryptography.RSACryptoServiceProvider(2048) { PersistKeyInCsp = false })
+        try
+        {
+            Func<System.Security.Cryptography.RSACryptoServiceProvider, string, string> sign = (k, text) => Convert.ToBase64String(k.SignData(System.Text.Encoding.UTF8.GetBytes(text),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1));
+            Func<string, string, long, string> describe = (v, hash, size) =>
+                "{\"version\":\"" + v + "\",\"files\":{\"windows\":{\"name\":\"App.exe\",\"size\":" + size + ",\"sha256\":\"" + hash + "\"}},\"notes\":[{\"version\":\"" + v + "\",\"date\":\"2026-12-29\",\"items\":[\"تازه\"]}]}";
+            int folders = 0;
+            Func<string, string, string> release = (json, sig) =>
+            {
+                var d = Path.Combine(root, "release" + folders++);
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d, "update.json"), json, new System.Text.UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(d, "update.sig"), sig);
+                File.WriteAllBytes(Path.Combine(d, "App.exe"), exe);
+                return d;
+            };
+            Func<Node, Updater> give = n =>
+            {
+                var u = new Updater(n.Dir, "windows", "1.10.0", n.Post);
+                n.Do(() => n.Svc.Updates = u);
+                return u;
+            };
+            Func<Node, string, string> share = (n, from) =>
+            {
+                string result = "none";
+                // Right after starting it may still be reading its folder.
+                WaitUntil(() =>
+                {
+                    result = "none";
+                    n.Do(() => n.Svc.Updates.Share(from, null, false, e => result = e ?? "ok"));
+                    WaitUntil(() => n.Run(() => result != "none"), 5000);
+                    return !result.Contains("Try again");
+                }, 5000);
+                n.Do(() => n.Svc.AnnounceUpdate());
+                return result;
+            };
+            Func<Node, Node, bool> sees = (n, from) => WaitUntil(() => n.Run(() => n.Svc.UpdateSources().Any(s => s.Name == from.Name)), 3000);
+            Action<Node> check = n => WaitUntil(() => n.Run(() =>
+            {
+                var u = n.Svc.Updates;
+                if (u.State == UpdateState.Ready || u.State == UpdateState.Failed) return true;
+                u.Check(n.Svc.UpdateSources(), true);
+                return false;
+            }), 8000);
+
+            var good9 = describe("9.0.0", good, exe.Length);
+            Updater.PublicKey = "";
+            give(a);
+            Check(share(a, release(good9, sign(key, good9))) != "ok", "A copy without an update key takes no updates at all");
+            Updater.PublicKey = Convert.ToBase64String(key.ExportParameters(false).Modulus);
+            Check(Updater.Verify(good9, sign(key, good9)) != null && Updater.Verify(good9, sign(stranger, good9)) == null &&
+                  Updater.Verify(good9.Replace("9.0.0", "9.0.1"), sign(key, good9)) == null && Updater.Verify(good9, "x") == null, "Only an unchanged description signed with the publisher's key counts");
+            Check(share(a, release(good9, sign(stranger, good9))) != "ok", "A release signed with another key can't be shared");
+            var wrongHash = describe("9.0.0", new string('0', 64), exe.Length);
+            Check(share(a, release(wrongHash, sign(key, wrongHash))) != "ok", "Nor one whose file doesn't match its checksum");
+            var old = describe("1.2.0", good, exe.Length);
+            Check(share(a, release(old, sign(key, old))) != "ok", "Nor an older version");
+            var outside = good9.Replace("App.exe", "../App.exe");
+            Check(share(a, release(outside, sign(key, outside))) != "ok", "File names can't point outside the updates folder");
+
+            // From Alice's PC to Bob's, over the network.
+            Check(share(a, release(good9, sign(key, good9))) == "ok" && a.Run(() => a.Svc.Updates.State) == UpdateState.Ready, "The publisher shares a signed release");
+            var ub = give(b);
+            Check(sees(b, a), "Bob's computer hears that Alice's has a new version");
+            Check(b.Run(() => ub.Wants(b.Svc.UpdateSources())), "…and wants it");
+            check(b);
+            var u9 = ub;
+            Check(u9.State == UpdateState.Ready && Updater.HashOf(File.ReadAllBytes(u9.FilePath)) == good && u9.Update.Notes[0].Items[0] == "تازه", "It's copied from her and checked, with its Persian notes");
+            Check(!b.Run(() => ub.Wants(b.Svc.UpdateSources())), "Already there: not copied again");
+
+            // The same version, now pushed. The description is signed on the way, with the key from its password-locked file.
+            Check(!b.Run(() => ub.Update.Push), "Shared normally: installs when it suits");
+            var locked = SigningKey.Lock(key.ToXmlString(true), "correct horse battery", 2000);
+            Check(!locked.Contains("<P>") && SigningKey.Unlock(locked, "wrong horse battery") == null, "The key file doesn't open with a wrong password");
+            Check(SigningKey.PublicIn(locked) == Updater.PublicKey && SigningKey.Unlock(locked, "correct horse battery") == key.ToXmlString(true), "…and does with the right one");
+            string pushed = "none";
+            var unsigned = release(good9, "");
+            File.Delete(Path.Combine(unsigned, "update.sig"));
+            a.Do(() => a.Svc.Updates.Share(unsigned, json => SigningKey.Sign(SigningKey.Unlock(locked, "correct horse battery"), json), true, e => pushed = e ?? "ok"));
+            Check(WaitUntil(() => a.Run(() => pushed) == "ok", 5000), "The publisher pushes it: " + pushed);
+            a.Do(() => a.Svc.AnnounceUpdate());
+            Check(WaitUntil(() => b.Run(() => { var l = b.Svc.UpdateSources(); if (ub.Wants(l)) ub.Check(l, false); return ub.State == UpdateState.Ready && ub.Update.Push; }), 8000), "Bob's computer learns it was pushed, though it had the files already");
+            Check(!b.Run(() => ub.Wants(b.Svc.UpdateSources())), "…once");
+
+            // Alice's PC is out of the picture; Cara gets it from Bob.
+            a.Do(() => { a.Svc.Updates = null; a.Svc.AnnounceUpdate(); });
+            b.Do(() => b.Svc.AnnounceUpdate());
+            Check(sees(c, b) && WaitUntil(() => c.Run(() => c.Svc.UpdateSources().Count) == 1, 3000), "Bob's computer passes it on");
+            var uc = give(c);
+            check(c);
+            Check(uc.State == UpdateState.Ready && Updater.HashOf(File.ReadAllBytes(uc.FilePath)) == good, "Cara gets it from Bob, with the publisher's PC gone");
+            var again = give(c);
+            Check(WaitUntil(() => c.Run(() => again.State) == UpdateState.Ready, 5000), "It's still there after a restart");
+            var updated = new Updater(c.Dir, "windows", "9.0.0", x => x());
+            Check(WaitUntil(() => updated.State == UpdateState.UpToDate, 5000) && updated.Offer != null, "…and still passed on after being installed");
+            var newer = new Updater(c.Dir, "windows", "9.1.0", x => x());
+            Check(WaitUntil(() => Directory.GetFiles(Path.Combine(c.Dir, "updates")).Length == 0, 5000) && newer.Offer == null, "Once a newer version runs, it's cleaned up");
+
+            // Someone on the network offers their own program.
+            Func<string, string, byte[], UpdateSource> evil = (json, sig, bytes) => new UpdateSource
+            {
+                Id = "evil", Name = "Mallory", Version = "99.0.0", Platforms = new[] { "windows" },
+                Describe = () => new[] { json, sig }, Download = (f, s, p) => s.Write(bytes, 0, bytes.Length)
+            };
+            Func<UpdateSource, Updater> from1 = s =>
+            {
+                var u = new Updater(Path.Combine(root, "upd"), "windows", "1.10.0", x => x());
+                WaitUntil(() => { u.Check(new List<UpdateSource> { s }, true); return u.State == UpdateState.Failed || u.State == UpdateState.Ready; }, 5000);
+                return u;
+            };
+            var fake = good9.Replace("9.0.0", "99.0.0");
+            Func<bool> nothingKept = () => !Directory.Exists(Path.Combine(root, "upd", "updates")) || Directory.GetFiles(Path.Combine(root, "upd", "updates")).Length == 0;
+            var m1 = from1(evil(fake, sign(stranger, fake), exe));
+            Check(m1.State == UpdateState.Failed && m1.FilePath == null && nothingKept(), "A program offered by a stranger is refused");
+            Check(!m1.Wants(new[] { evil(fake, "", exe) }), "…and they're left alone for a while");
+            var swapped = (byte[])exe.Clone();
+            swapped[5000] ^= 1;
+            var m2 = from1(evil(good9, sign(key, good9), swapped));
+            Check(m2.State == UpdateState.Failed && m2.FilePath == null && nothingKept(), "So is a changed file sent with a genuine description");
+
+            var folder = Path.Combine(root, "program");
+            Directory.CreateDirectory(folder);
+            var target = Path.Combine(folder, "App.exe");
+            File.WriteAllText(target, "old version");
+            Check(ExeSwap.CanWrite(target) && Directory.GetFiles(folder).Length == 1, "The folder can be written to");
+            var tampered = Path.Combine(root, "tampered.exe");
+            File.WriteAllBytes(tampered, new byte[] { (byte)'M', (byte)'Z', 1 });
+            bool refused = false;
+            try { ExeSwap.Install(target, tampered, u9.Update.Files["windows"]); } catch (InvalidDataException) { refused = true; }
+            Check(refused && File.ReadAllText(target) == "old version", "A file changed after the download is refused and the program stays");
+            ExeSwap.Install(target, u9.FilePath, u9.Update.Files["windows"]);
+            Check(Updater.HashOf(File.ReadAllBytes(target)) == good && File.ReadAllText(target + ".old") == "old version" && !File.Exists(target + ".new"), "The new version takes its place");
+            ExeSwap.CleanOld(target);
+            Check(Directory.GetFiles(folder).Length == 1, "The old one is removed on the next start");
+        }
+        finally
+        {
+            Updater.PublicKey = oldKey;
+            foreach (var n in new[] { a, b, c }) { var node = n; node.Do(() => { node.Svc.Updates = null; node.Svc.AnnounceUpdate(); }); }
+        }
+    }
+
     static int failures;
 
     static void Check(bool ok, string what)
@@ -152,6 +383,58 @@ static class Program
             }
         }
         return path;
+    }
+
+    static void TestGifs(string root)
+    {
+        foreach (var lace in new[] { false, true })
+        {
+            var g = GifPlayer.Open(Gif.Make(300, 200, 3, lace));
+            bool same = g != null && g.FrameCount == 3 && g.Width == 300 && g.Height == 200;
+            for (int f = 0; same && f < 4; f++) // the fourth is the first again
+            {
+                same = g.Next() == 50;
+                for (int y = 0; same && y < 200; y++)
+                    for (int x = 0; same && x < 300; x++)
+                    {
+                        int c = Gif.Pixel(x, y, f % 3), o = (y * 300 + x) * 4;
+                        same = g.Pixels[o] == c && g.Pixels[o + 1] == 255 - c && g.Pixels[o + 2] == c * 2 && g.Pixels[o + 3] == 255;
+                    }
+            }
+            Check(same, "Every pixel of " + (lace ? "an interlaced" : "a") + " GIF is right, and it starts over at the end");
+        }
+
+        // A 4×1 picture: all 10; pixel 0 becomes 20 and is put back; pixel 1 becomes 30 and is cleared; pixel 2 becomes 40, pixel 3 see-through.
+        var o2 = new List<byte>(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+        o2.AddRange(new byte[] { 4, 0, 1, 0, 0xF6, 0, 0 });
+        for (int i = 0; i < 128; i++) o2.AddRange(new byte[] { 0, 0, (byte)i });
+        Gif.Frame(o2, 0, 0, 4, 1, false, 1, -1, 0, new List<byte> { 10, 10, 10, 10 });
+        Gif.Frame(o2, 0, 0, 1, 1, false, 3, -1, 10, new List<byte> { 20 });
+        Gif.Frame(o2, 1, 0, 1, 1, false, 2, -1, 10, new List<byte> { 30 });
+        Gif.Frame(o2, 2, 0, 9, 1, false, 0, 99, 10, new List<byte> { 40, 99, 1, 1, 1, 1, 1, 1, 1 });
+        o2.Add(0x3B);
+        var p = GifPlayer.Open(o2.ToArray());
+        Func<string> row = () => { int d = p.Next(); return d + ":" + string.Join(",", Enumerable.Range(0, 4).Select(i => p.Pixels[i * 4 + 3] == 0 ? "-" : p.Pixels[i * 4].ToString()).ToArray()); };
+        Check(row() == "100:10,10,10,10" && row() == "100:20,10,10,10" && row() == "100:10,30,10,10" && row() == "100:10,-,40,10" && row() == "100:10,10,10,10",
+              "Partial frames, clearing, putting back and see-through pixels work, also past the edge");
+
+        // Files from other people can be damaged or made to cause trouble: never an exception, never endless.
+        var good = Gif.Make(60, 50, 4, false);
+        var rnd = new Random(7);
+        var sw = Stopwatch.StartNew();
+        string trouble = null;
+        for (int i = 0; i < 3000 && trouble == null; i++)
+        {
+            var bad = (byte[])good.Clone();
+            if (i % 3 == 0) Array.Resize(ref bad, rnd.Next(bad.Length));
+            else for (int k = 0; k < 1 + i % 20; k++) bad[rnd.Next(i % 2 == 0 ? 460 : bad.Length)] = (byte)rnd.Next(256);
+            try { var g = GifPlayer.Open(bad); if (g != null) for (int k = 0; k < Math.Min(g.FrameCount, 5) + 1; k++) g.Next(); }
+            catch (Exception ex) { trouble = ex.GetType().Name + " " + ex.StackTrace; }
+        }
+        Check(trouble == null, "3000 damaged GIFs do no harm (" + sw.ElapsedMilliseconds + " ms) " + trouble);
+        var giant = (byte[])good.Clone();
+        giant[6] = giant[7] = giant[8] = giant[9] = 255;
+        Check(GifPlayer.Open(giant) == null, "One that claims to be 65535 × 65535 is refused");
     }
 
     static int Main()
@@ -366,6 +649,58 @@ static class Program
         rwatch.Cancel();
         a.Do(() => a.Svc.StopShare());
 
+        Console.WriteLine("One-step remote control");
+        var bPeerOfA = b.Peer(aId);
+        Check(ChatService.CanBeControlled(bPeerOfA) && !ChatService.CanBeControlled(new Peer { Version = "1.10.0 · Mac" }), "Macs are known not to be controllable");
+        Peer remoteAsker = null;
+        int plainAsks = 0, controlAsks = 0;
+        ChatMessage ready = null;
+        a.Do(() => { a.Svc.RemoteAsked += p => remoteAsker = p; a.Svc.ScreenAsked += p => plainAsks++; a.Svc.ControlAsked += p => controlAsks++; });
+        b.Do(() => b.Svc.RemoteReady += m => ready = m);
+        WaitUntil(() => b.Run(() => b.Svc.ScreenAskWait(bToA)) == 0, 31000);
+        // Alice's side limits requests to one per 30 seconds as well; be past that.
+        Thread.Sleep(1000);
+        Check(b.Run(() => b.Svc.AskForRemote(bToA)) && WaitUntil(() => remoteAsker != null && remoteAsker.Id == bId, 3000) && plainAsks == 0, "Bob asks once; Alice gets one question about seeing and controlling");
+        var oneShare = a.Run(() => { var s = a.Svc.StartShare(aToB, 0); a.Svc.AllowRemote(remoteAsker, s); return s; });
+        Check(WaitUntil(() => ready != null && ready.ScreenId == oneShare.Id, 3000), "Alice says yes: her screen is ready to open at Bob's side");
+        answer = null;
+        int frames1 = 0;
+        var oneWatch = b.Run(() => b.Svc.WatchScreen(ready, img => Interlocked.Increment(ref frames1), r => { }));
+        WaitUntil(() => frames1 > 0, 5000);
+        b.Do(() => b.Svc.AskControl(ready));
+        Check(WaitUntil(() => answer == "ok", 3000) && controlAsks == 0 && a.Run(() => oneShare.ControlledBy) == bId, "Bob is in control without Alice being asked a second time");
+        a.Do(() => a.Svc.TakeBackControl());
+        Check(WaitUntil(() => answer == "revoked", 3000), "Alice takes back control");
+        Thread.Sleep(300);
+        b.Do(() => b.Svc.AskControl(ready));
+        Check(WaitUntil(() => controlAsks == 1, 3000) && a.Run(() => oneShare.ControlledBy) == null, "Her yes was for once: asking again needs a new answer");
+        oneWatch.Cancel();
+        a.Do(() => a.Svc.StopShare());
+        // A yes for one person and one share is no use to anybody else, or for a later share.
+        ready = null;
+        var later = a.Run(() => { var old = a.Svc.StartShare(aToB, 0); a.Svc.AllowRemote(remoteAsker, old); return a.Svc.StartShare(aToB, 0); });
+        ChatMessage laterCard = null;
+        WaitUntil(() => (laterCard = b.Run(() => b.Svc.LiveScreenFrom(bPeerOfA))) != null && laterCard.ScreenId == later.Id, 3000);
+        Check(ready == null, "Screens shared without a request don't open by themselves");
+        frames1 = 0;
+        oneWatch = b.Run(() => b.Svc.WatchScreen(laterCard, img => Interlocked.Increment(ref frames1), r => { }));
+        WaitUntil(() => frames1 > 0, 5000);
+        Thread.Sleep(10500); // control requests are limited to one per 10 s
+        answer = null;
+        b.Do(() => b.Svc.AskControl(laterCard));
+        Check(WaitUntil(() => controlAsks == 2, 3000) && answer == null, "Permission doesn't carry over to a later share");
+        oneWatch.Cancel();
+        a.Do(() => a.Svc.StopShare());
+        WaitUntil(() => b.Run(() => b.Svc.ScreenAskWait(bToA)) == 0, 31000);
+        Thread.Sleep(1000);
+        a.Do(() => a.Svc.ScreenInput = null);
+        remoteAsker = null;
+        b.Do(() => b.Svc.AskForRemote(bToA));
+        Check(WaitUntil(() => b.Run(() => bToA.Messages.Any(m => m.IsSystem && m.Text.Contains("can't be controlled remotely"))), 3000) && remoteAsker == null, "A computer that can't be controlled says so");
+
+        Dates_();
+        Updates(root, a, b, c);
+
         Console.WriteLine("Reply, forward, @mentions");
         var bobConv = b.Conv(aId);
         var orig = b.Run(() => bobConv.Messages.First(m => m.Text == "Hi Bob! 👋 Lunch at 12?"));
@@ -492,6 +827,52 @@ static class Program
         Check(!File.Exists(got + ".zip"), "…and the temporary zip is cleaned up");
         Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.IsFolder).FileState) == "done", 3000), "Alice sees it as sent");
 
+        Console.WriteLine("Buttons while controlling a screen");
+        var bar = new EdgeBar();
+        long clock = 0;
+        Func<double, double, bool, int, bool> rest = (x, y, held, ms) => { for (int i = 0; i < ms; i += 50) { clock += 50; bar.Update(x, y, true, held, 3, 70, 230, clock); } return bar.Visible; };
+        bar.Show(clock, 3000);
+        Check(rest(0, 500, false, 2500) && !rest(0, 500, false, 600), "They show at first, then go away");
+        Check(!rest(0, 1, false, 150) && !rest(0, 300, false, 100) && !rest(700, 0, false, 2000) && !rest(0, 0, true, 2000), "Passing the edge, the corners and dragging don't bring them back");
+        Check(rest(0, 0, false, 400) && rest(100, 40, false, 5000) && !rest(0, 200, false, 1000), "Resting at the top middle does, and they stay while the pointer is on them");
+
+        Console.WriteLine("Links");
+        Func<string, string> marked = t => string.Concat(Util.SplitLinks(t).Select(p => p.Value ? "[" + p.Key + "]" : p.Key).ToArray());
+        Check(marked("see https://a.ir/x?y=1, and (www.b.com).") == "see [https://a.ir/x?y=1], and ([www.b.com])." && marked("نقشه: http://a.ir/نقشه، ممنون") == "نقشه: [http://a.ir/نقشه]، ممنون"
+              && marked("https://a.ir https://b.ir") == "[https://a.ir] [https://b.ir]", "Links are found without the punctuation after them");
+        Check(!Util.HasLink("no link, file.txt, javascript:alert(1) or file://server/x") && !Util.HasLink(null) && marked("www.") == "www.", "Other text isn't turned into links");
+
+        Console.WriteLine("GIFs");
+        TestGifs(root);
+        var gifData = Gif.Make(40, 30, 6, false);
+        var gifFile = Path.Combine(root, "party.gif");
+        File.WriteAllBytes(gifFile, gifData);
+        Check(a.Run(() => a.Svc.Gifs.Add(gifFile, null)) == null && a.Run(() => a.Svc.Gifs.Items.Count) == 1, "Alice adds a GIF to her library");
+        a.Do(() => a.Svc.SendGif(aToB, a.Svc.Gifs.Items[0]));
+        ChatMessage gifMsg = null;
+        Check(WaitUntil(() => (gifMsg = b.Run(() => bobConv.Messages.LastOrDefault(m => m.IsGif))) != null && b.Run(() => gifMsg.ShowGif), 8000), "It arrives and shows without clicking Accept, though Bob's PC asks for files");
+        Check(b.Run(() => gifMsg.FileName == "party.gif" && gifMsg.LocalPath.StartsWith(b.Svc.Gifs.ReceivedDir) && !gifMsg.ShowFileCard && !gifMsg.IsNewFile) && Hash(b.Run(() => gifMsg.LocalPath)) == Hash(gifFile), "…intact, under its own name, and not in the downloads folder");
+        Check(b.Run(() => b.Svc.Gifs.Find(gifMsg.LocalPath)) == null, "It isn't in Bob's library yet");
+        Check(b.Run(() => b.Svc.Gifs.Add(gifMsg.LocalPath, gifMsg.FileName) ?? b.Svc.Gifs.Add(gifMsg.LocalPath, null)) == null && b.Run(() => b.Svc.Gifs.Items.Count == 1 && b.Svc.Gifs.Find(gifMsg.LocalPath) != null), "Bob saves it; saving it twice keeps one");
+        Check(b.Run(() => new GifLibrary(b.Svc.Store).Items.Count(i => i.Name == "party.gif")) == 1, "The library is still there after a restart");
+        b.Do(() => b.Svc.SendGif(bobConv, b.Svc.Gifs.Items[0]));
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Any(m => m.IsGif && !m.Mine && m.ShowGif)), 8000), "Bob sends it back from his library");
+        a.Do(() => a.Svc.Forward(aToB.Messages.First(m => m.IsGif && m.Mine), new List<Conversation> { aToB }));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().IsGif && bobConv.Messages.Last().Forwarded != null && bobConv.Messages.Last().FileName == "party.gif" && bobConv.Messages.Last().ShowGif), 8000), "A forwarded GIF keeps its name");
+        b.Do(() => b.Svc.Gifs.Remove(b.Svc.Gifs.Items[0]));
+        Check(b.Run(() => b.Svc.Gifs.Items.Count == 0 && bobConv.Messages.Where(m => m.IsGif).All(m => File.Exists(m.LocalPath))), "Removing it from the library leaves the messages alone");
+        b.Do(() => b.Svc.Settings.AutoGifs = false);
+        a.Do(() => a.Svc.SendGif(aToB, a.Svc.Gifs.Items[0]));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().IsGif && bobConv.Messages.Last().FileState == "offered" && bobConv.Messages.Last().ShowFileCard), 5000), "With the setting off, a GIF asks first like other files");
+        b.Do(() => { b.Svc.DeclineFile(bobConv.Messages.Last()); b.Svc.Settings.AutoGifs = null; });
+        Check(WaitUntil(() => a.Run(() => aToB.Messages.Last(m => m.Mine && m.IsFile).HasGifStatus), 3000), "…and Alice sees it was declined");
+        var fakeGif = MakeFile(root, "fake.gif", 5000);
+        var bigGif = MakeFile(root, "big.gif", GifPlayer.MaxBytes + 1);
+        Check(a.Run(() => a.Svc.Gifs.Add(fakeGif, null) != null && a.Svc.Gifs.Add(bigGif, null) != null && a.Svc.Gifs.Items.Count == 1), "Files that aren't GIFs, and ones over 10 MB, aren't added");
+        a.Do(() => a.Svc.SendFile(aToB, bigGif));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().FileName == "big.gif" && bobConv.Messages.Last().FileState == "offered"), 5000), "A GIF over 10 MB is an ordinary file");
+        b.Do(() => b.Svc.DeclineFile(bobConv.Messages.Last()));
+
         Console.WriteLine("Auto-accept");
         b.Do(() => { b.Svc.Settings.AutoAcceptFiles = true; b.Svc.Settings.AutoAcceptMaxMB = 1; });
         var smallAuto = MakeFile(root, "minutes.docx", 200 * 1024);
@@ -500,6 +881,23 @@ static class Program
         Check(WaitUntil(() => (autoMsg = b.Run(() => bobConv.Messages.LastOrDefault(m => m.IsFile && m.FileName == "minutes.docx"))) != null
                               && b.Run(() => autoMsg.FileState) == "done", 8000), "Small file is accepted and saved without clicking Accept");
         Check(Hash(b.Run(() => autoMsg.LocalPath)) == Hash(smallAuto), "…and arrives intact");
+        Check(b.Run(() => autoMsg.IsNewFile && !fOffer.IsNewFile && !offer.IsNewFile), "The file received last is marked as new, the ones before it aren't any more");
+        Check(a.Run(() => !aToB.Messages.Any(m => m.IsNewFile)), "…and files you send never are");
+        b.Do(() => b.Svc.NewFileFor = TimeSpan.Zero);
+        Check(WaitUntil(() => b.Run(() => !autoMsg.IsNewFile), 3000), "…until its time (5 minutes) is up");
+        b.Do(() => b.Svc.NewFileFor = TimeSpan.FromMinutes(5));
+
+        Console.WriteLine("Chat list sections");
+        int listRefreshes = 0;
+        b.Do(() => b.Svc.PeersChanged += () => listRefreshes++);
+        Check(b.Run(() => bobConv.SectionTitle) == "Online", "Someone available is under Online");
+        a.Do(() => a.Svc.SetStatus("away"));
+        Check(WaitUntil(() => b.Run(() => bobConv.SectionTitle == "Away" && listRefreshes > 0), 3000), "They move to Away when their status changes, and the list is told");
+        a.Do(() => a.Svc.SetStatus("busy"));
+        Check(WaitUntil(() => b.Run(() => bobConv.SectionTitle) == "Busy (DND)", 3000), "…to Busy (DND)");
+        Check(b.Run(() => ChatService.CompareForList(bobConv, b.Svc.Everyone) < 0), "…which is listed above groups and channels");
+        a.Do(() => a.Svc.SetStatus("available"));
+        Check(WaitUntil(() => b.Run(() => bobConv.SectionTitle) == "Online", 3000), "…and back to Online");
         var bigAuto = MakeFile(root, "video.mp4", 3L * 1024 * 1024);
         var exe = MakeFile(root, "tool.exe", 50 * 1024);
         a.Do(() => { a.Svc.SendFile(aToB, bigAuto); a.Svc.SendFile(aToB, exe); });

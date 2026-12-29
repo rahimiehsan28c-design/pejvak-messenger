@@ -202,6 +202,8 @@
   </Style>
   <!-- Message text with colour emoji (see EmojiText). Foreground is inherited from the bubble. -->
   <Style x:Key="SelectableRich" TargetType="RichTextBox">
+    <!-- The built-in style sets a black of its own, which can't be read in dark mode: take the bubble's colour. -->
+    <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}"/>
     <Setter Property="IsReadOnly" Value="True"/>
     <Setter Property="IsReadOnlyCaretVisible" Value="False"/>
     <Setter Property="IsUndoEnabled" Value="False"/>

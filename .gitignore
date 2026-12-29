@@ -9,3 +9,7 @@ publish/
 Overhead/
 .vs/
 *.user
+
+# The update signing key (locked with a password): keep your own backup, never publish it
+update-key.enc
+update-key.xml

@@ -113,6 +113,8 @@ namespace Hallway
             ScreenButton.Click += (s, e) => ShowScreenMenu();
             svc.ShareChanged += OnShareChanged;
             svc.ScreenAsked += OnScreenAsked;
+            svc.RemoteReady += m => { if (!demo) WatchScreen(m, true); };
+            RemoteButton.Click += (s, e) => { if (current != null) ControlTheirComputer(current); };
             svc.PeersChanged += UpdateScreenButton;
         }
 
@@ -151,6 +153,18 @@ namespace Hallway
             if (index < 0) index = await ScreenPicker.Pick(this, svc, screens, c);
             if (index < 0) return;
             if (svc.StartShare(c, index) == null) ShowToast("Couldn't start sharing");
+        }
+
+        /// The one-step way: ask once, and when they agree their screen opens here, already under control.
+        void ControlTheirComputer(Conversation c)
+        {
+            if (c.Kind != ConvKind.Person) return;
+            if (!c.IsOnline) { ShowToast(c.Title + " is offline"); return; }
+            if (!ChatService.CanBeControlled(c.Peer)) { ShowToast(c.Title + "'s computer can't be controlled remotely (only Windows PCs can, for now)"); return; }
+            var live = svc.LiveScreenFrom(c.Peer);
+            if (live != null) { WatchScreen(live, true); return; } // they're sharing already: only the control question is left
+            if (svc.AskForRemote(c)) ShowToast("Asked " + c.Title + " to let you control their computer");
+            else ShowToast("You can ask again in " + svc.ScreenAskWait(c) + " s");
         }
 
         void AskScreen(Conversation c)
@@ -193,11 +207,14 @@ namespace Hallway
             else svc.DeclineScreen(p);
         }
 
-        void WatchScreen(ChatMessage m)
+        void WatchScreen(ChatMessage m) => WatchScreen(m, false);
+
+        void WatchScreen(ChatMessage m, bool control)
         {
             if (m == null || string.IsNullOrEmpty(m.ScreenId)) return;
-            if (viewers.TryGetValue(m.ScreenId, out var v)) { v.Activate(); return; }
+            if (viewers.TryGetValue(m.ScreenId, out var v)) { v.Activate(); if (control) v.RequestControl(); return; }
             v = new ScreenViewer(svc, m);
+            if (control) v.RequestControl();
             viewers[m.ScreenId] = v;
             v.Closed += (s, e) => viewers.Remove(m.ScreenId);
             v.Start();
@@ -376,8 +393,16 @@ namespace Hallway
         readonly Button fitButton, controlButton;
         ScreenWatch watch;
         int pending;
-        bool fit = true, ended;
+        bool fit = true, autoFull, ended;
         WindowState before;
+        // while controlling, the buttons only show when the pointer goes to the top
+        readonly StackPanel tools;
+        readonly Button fullButton;
+        readonly EdgeBar bar = new EdgeBar();
+        readonly DispatcherTimer barTimer;
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        Point pointer;
+        bool pointerInside, pointerPressed;
         // remote control
         bool controlling, asking;
         readonly HashSet<int> keysDown = new HashSet<int>();
@@ -405,15 +430,16 @@ namespace Hallway
             overlayText = new TextBlock { Foreground = Brushes.White, FontSize = 15, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 460 };
             overlay = new Border
             {
-                Background = new SolidColorBrush(Color.Parse("#E6202124")), CornerRadius = new CornerRadius(12), Padding = new Thickness(22, 14),
+                Background = new SolidColorBrush(Color.Parse("#E6202124")), IsHitTestVisible = false, CornerRadius = new CornerRadius(12), Padding = new Thickness(22, 14),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = overlayText
             };
             fitButton = ToolButton("Actual size", () => SetFit(!fit));
             controlButton = ToolButton("Request control", ToggleControl);
-            var tools = new StackPanel
+            fullButton = ToolButton("Full screen", ToggleFull);
+            tools = new StackPanel
             {
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 10, 12, 0), Children = { controlButton, fitButton, ToolButton("Full screen", ToggleFull) }
+                Margin = new Thickness(0, 10, 12, 0), Children = { controlButton, fitButton, fullButton }
             };
             Content = new Grid { Children = { scroller, overlay, tools } };
             ShowStatus("Connecting to " + m.FromName + "'s screen…");
@@ -459,6 +485,25 @@ namespace Hallway
             };
             AddHandler(KeyDownEvent, (s, e) => { if (controlling) { SendKey(e.Key, true); e.Handled = true; } }, RoutingStrategies.Tunnel);
             AddHandler(KeyUpEvent, (s, e) => { if (controlling) { SendKey(e.Key, false); e.Handled = true; } }, RoutingStrategies.Tunnel);
+            AddHandler(PointerMovedEvent, (s, e) =>
+            {
+                pointer = e.GetPosition(this);
+                pointerInside = true;
+                var b = e.GetCurrentPoint(this).Properties;
+                pointerPressed = b.IsLeftButtonPressed || b.IsRightButtonPressed || b.IsMiddleButtonPressed;
+            }, RoutingStrategies.Tunnel);
+            PointerExited += (s, e) => pointerInside = false;
+            barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            barTimer.Tick += (s, e) =>
+            {
+                // On a Mac in full screen the menu bar comes down from the top edge too: stay below it.
+                bool full = WindowState == WindowState.FullScreen;
+                double top = full && Platform.IsMac ? 46 : 10;
+                tools.Margin = new Thickness(0, top, 0, 0);
+                bar.Update(pointer.X - Bounds.Width / 2, pointer.Y, pointerInside, pointerPressed, full ? 3 : 14, top + 60, 230, clock.ElapsedMilliseconds);
+                tools.IsVisible = bar.Visible;
+            };
+            PropertyChanged += (s, e) => { if (e.Property == WindowStateProperty) fullButton.Content = WindowState == WindowState.FullScreen ? "Exit full screen" : "Full screen"; };
             Deactivated += (s, e) => ReleaseKeys();
             clipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             clipTimer.Tick += async (s, e) => await PushClipboard();
@@ -471,6 +516,7 @@ namespace Hallway
                 svc.ControlAnswered -= onAnswer;
                 if (controlling) { ReleaseKeys(); svc.StopControlling(msg); }
                 clipTimer.Stop();
+                barTimer.Stop();
                 watch?.Cancel();
             };
         }
@@ -539,6 +585,15 @@ namespace Hallway
             keysDown.Clear();
         }
 
+        bool controlWanted;
+
+        /// Asks for control as soon as their picture arrives (before that they don't know we're watching).
+        public void RequestControl()
+        {
+            if (image.Source == null) controlWanted = true;
+            else if (!controlling && !asking) ToggleControl();
+        }
+
         void ToggleControl()
         {
             if (ended || watch == null) return;
@@ -569,7 +624,7 @@ namespace Hallway
             if (ok)
             {
                 SetControlling(true);
-                Toast("You're controlling " + msg.FromName + "'s screen. Their copied text and yours are shared.");
+                Toast("You're controlling " + msg.FromName + "'s screen. Move the mouse to the top middle for the buttons. Copied text is shared.");
                 return;
             }
             bool was = controlling;
@@ -588,15 +643,27 @@ namespace Hallway
             controlling = on;
             controlButton.Content = on ? "Stop control" : "Request control";
             controlButton.Background = new SolidColorBrush(Color.Parse(on ? "#EA6E01" : "#CC2A2C31"));
-            image.Cursor = on ? new Cursor(StandardCursorType.Cross) : null;
             if (on)
             {
-                lastClip = null;
-                await PushClipboard();
-                clipTimer.Start();
                 Activate();
+                if (WindowState != WindowState.FullScreen) { ToggleFull(); autoFull = true; }
+                tools.HorizontalAlignment = HorizontalAlignment.Center;
+                bar.Show(clock.ElapsedMilliseconds, 3000);
+                barTimer.Start();
+                lastClip = null;
+                clipTimer.Start();
+                await PushClipboard();
             }
-            else { clipTimer.Stop(); keysDown.Clear(); }
+            else
+            {
+                clipTimer.Stop();
+                keysDown.Clear();
+                barTimer.Stop();
+                tools.IsVisible = true;
+                tools.HorizontalAlignment = HorizontalAlignment.Right;
+                tools.Margin = new Thickness(0, 10, 12, 0);
+                if (autoFull && WindowState == WindowState.FullScreen) ToggleFull();
+            }
         }
 
         async System.Threading.Tasks.Task PushClipboard()
@@ -673,7 +740,8 @@ namespace Hallway
             var old = image.Source as Bitmap;
             image.Source = bmp;
             old?.Dispose();
-            overlay.IsVisible = false;
+            if (!toastTimer.IsEnabled) overlay.IsVisible = false;
+            if (controlWanted) { controlWanted = false; RequestControl(); }
         }
 
         void OnEnd(string reason)
@@ -697,6 +765,7 @@ namespace Hallway
 
         void ToggleFull()
         {
+            autoFull = false;
             if (WindowState == WindowState.FullScreen) WindowState = before == WindowState.FullScreen ? WindowState.Normal : before;
             else { before = WindowState; WindowState = WindowState.FullScreen; }
         }

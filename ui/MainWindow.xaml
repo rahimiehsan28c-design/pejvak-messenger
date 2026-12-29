@@ -23,12 +23,12 @@
             <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="White"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
-          <TextBlock Text="{Binding Text}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+          <TextBlock local:EmojiText.Inline="{Binding SystemText}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                      FontSize="12" Foreground="{DynamicResource SubText}" Margin="40,6"
                      Visibility="{Binding IsSystem, Converter={StaticResource B2V}}"/>
           <StackPanel x:Name="side" HorizontalAlignment="Left" MaxWidth="580"
                       Visibility="{Binding IsBubble, Converter={StaticResource B2V}}">
-            <TextBlock Text="{Binding SenderLine}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding SenderColor}"
+            <TextBlock local:EmojiText.Inline="{Binding SenderLine}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding SenderColor}"
                        Margin="12,6,12,3" TextTrimming="CharacterEllipsis"
                        Visibility="{Binding ShowSender, Converter={StaticResource B2V}}"/>
             <Border x:Name="bubble" CornerRadius="14" Padding="12,8,12,6" Background="{DynamicResource BubbleIn}"
@@ -37,7 +37,7 @@
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4" Visibility="{Binding HasForward, Converter={StaticResource B2V}}">
                   <TextBlock Text="&#xE72A;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"
                              Foreground="{DynamicResource SubText}" Margin="0,1,6,0"/>
-                  <TextBlock Text="{Binding ForwardLine}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SubText}"
+                  <TextBlock local:EmojiText.Inline="{Binding ForwardLine}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource SubText}"
                              TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <Button Tag="gotoreply" Style="{StaticResource QuoteButton}" Margin="0,0,0,6" ToolTip="Show the original message"
@@ -45,9 +45,9 @@
                   <Border BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Background="{DynamicResource QuoteBg}"
                           CornerRadius="4" Padding="8,4,10,5">
                     <StackPanel>
-                      <TextBlock Text="{Binding ReplyName}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                      <TextBlock local:EmojiText.Inline="{Binding ReplyName}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
                                  TextTrimming="CharacterEllipsis"/>
-                      <TextBlock x:Name="replyText" Text="{Binding ReplyText}" FontSize="12" Foreground="{DynamicResource SubText}"
+                      <TextBlock x:Name="replyText" local:EmojiText.Inline="{Binding ReplyText}" FontSize="12" Foreground="{DynamicResource SubText}"
                                  TextTrimming="CharacterEllipsis" MaxWidth="480"/>
                     </StackPanel>
                   </Border>
@@ -56,9 +56,11 @@
                          Visibility="{Binding IsPlainText, Converter={StaticResource B2V}}"/>
                 <TextBlock Text="{Binding DeletedText}" FontStyle="Italic" Foreground="{DynamicResource SubText}"
                            Visibility="{Binding IsDeleted, Converter={StaticResource B2V}}"/>
-                <!-- Messages with emoji: created only for those (see the HasEmoji trigger), drawn in colour -->
+                <!-- Messages with emoji: created only for those (see the IsRich trigger), drawn in colour; also messages with links -->
                 <ContentControl x:Name="emojiHost" Focusable="False" IsTabStop="False" Foreground="{DynamicResource Text}"/>
-                <Grid MinWidth="290" Visibility="{Binding IsFile, Converter={StaticResource B2V}}">
+                <!-- GIFs: created only for those (see the ShowGif trigger) -->
+                <ContentControl x:Name="gifHost" Focusable="False" IsTabStop="False"/>
+                <Grid MinWidth="290" Visibility="{Binding ShowFileCard, Converter={StaticResource B2V}}">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -79,7 +81,14 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   </Border>
                   <StackPanel Grid.Row="1" Grid.Column="1" Margin="11,0,4,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding FileTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileTitle}"/>
+                    <DockPanel>
+                      <!-- the file received last, for up to 5 minutes -->
+                      <Border DockPanel.Dock="Right" Background="{DynamicResource Accent}" CornerRadius="4" Padding="6,1,6,2" Margin="10,0,0,0"
+                              VerticalAlignment="Center" Visibility="{Binding IsNewFile, Converter={StaticResource B2V}}">
+                        <TextBlock Text="New" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
+                      </Border>
+                      <TextBlock local:EmojiText.Inline="{Binding FileTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileTitle}"/>
+                    </DockPanel>
                     <TextBlock FontSize="12" Foreground="{DynamicResource SubText}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0">
                       <Run Text="{Binding FileSizeText, Mode=OneWay}"/><Run Text="{Binding FileStatusSep, Mode=OneWay}"/><Run Text="{Binding FileStatus, Mode=OneWay}"/>
                     </TextBlock>
@@ -152,7 +161,7 @@
                       <Button Tag="react" ToolTip="{Binding Tip}" Style="{StaticResource PlainButton}" Padding="0" Margin="0,0,5,2" Background="Transparent">
                         <Border x:Name="chip" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Card}" Padding="7,2">
                           <StackPanel Orientation="Horizontal">
-                            <Image Source="{Binding Emoji, Converter={StaticResource EmojiImg}}" Height="17" Margin="0,0,4,0"/>
+                            <Image Source="{Binding Emoji, Converter={StaticResource EmojiImg}}" Height="21" Margin="0,0,4,0"/>
                             <TextBlock Text="{Binding CountText}" FontSize="12" VerticalAlignment="Center"/>
                           </StackPanel>
                         </Border>
@@ -194,7 +203,21 @@
           <Setter TargetName="body" Property="FlowDirection" Value="RightToLeft"/>
           <Setter TargetName="emojiHost" Property="FlowDirection" Value="RightToLeft"/>
         </DataTrigger>
-        <DataTrigger Binding="{Binding HasEmoji}" Value="True">
+        <DataTrigger Binding="{Binding ShowGif}" Value="True">
+          <Setter TargetName="gifHost" Property="Content" Value="{Binding}"/>
+          <Setter TargetName="gifHost" Property="ContentTemplate">
+            <Setter.Value>
+              <DataTemplate>
+                <StackPanel>
+                  <local:GifView Path="{Binding LocalPath}" MaxWidth="300" MaxHeight="260" HorizontalAlignment="Left"/>
+                  <TextBlock Text="{Binding GifStatus}" FontSize="12" Foreground="{DynamicResource SubText}" Margin="0,5,0,0" TextWrapping="Wrap"
+                             MaxWidth="300" HorizontalAlignment="Left" Visibility="{Binding HasGifStatus, Converter={StaticResource B2V}}"/>
+                </StackPanel>
+              </DataTemplate>
+            </Setter.Value>
+          </Setter>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsRich}" Value="True">
           <Setter TargetName="emojiHost" Property="Content" Value="{Binding}"/>
           <Setter TargetName="emojiHost" Property="ContentTemplate">
             <Setter.Value>
@@ -212,6 +235,10 @@
         </DataTrigger>
         <DataTrigger Binding="{Binding MentionsMe}" Value="True">
           <Setter TargetName="bubble" Property="BorderBrush" Value="{DynamicResource Mention}"/>
+          <Setter TargetName="bubble" Property="BorderThickness" Value="2"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsNewFile}" Value="True">
+          <Setter TargetName="bubble" Property="BorderBrush" Value="{DynamicResource Accent}"/>
           <Setter TargetName="bubble" Property="BorderThickness" Value="2"/>
         </DataTrigger>
         <DataTrigger Binding="{Binding Highlight}" Value="True">
@@ -329,6 +356,20 @@
           </TextBlock>
         </Grid>
 
+        <!-- A new version is ready to install, or was just installed -->
+        <Border x:Name="UpdateBanner" DockPanel.Dock="Top" Visibility="Collapsed" Margin="12,0,12,8" Padding="12,10" CornerRadius="10"
+                Background="{DynamicResource AccentSoft}">
+          <StackPanel>
+            <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="UpdateText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SubText}" Margin="0,2,0,8"/>
+            <WrapPanel>
+              <Button x:Name="UpdateRestart" Style="{StaticResource PrimaryButton}" Content="Restart to update" FontSize="12.5" Padding="12,5" Margin="0,0,6,0"/>
+              <Button x:Name="UpdateNotes" Style="{StaticResource SecondaryButton}" Content="What's new" FontSize="12.5" Padding="12,5" Margin="0,0,6,0"/>
+              <Button x:Name="UpdateClose" Style="{StaticResource SecondaryButton}" Content="Dismiss" FontSize="12.5" Padding="12,5"/>
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="10,8,14,8">
           <DockPanel>
             <Button x:Name="NewButton" Style="{StaticResource PlainButton}" Padding="8,6" HorizontalAlignment="Left" ToolTip="New group or channel">
@@ -354,7 +395,19 @@
           </Grid.RowDefinitions>
           <ListBox x:Name="ConvList" Background="Transparent" BorderThickness="0" Padding="0,0,0,6"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource SideItem}"
-                   FocusVisualStyle="{x:Null}">
+                   FocusVisualStyle="{x:Null}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel">
+            <!-- sections: pinned, online, away, busy, groups, offline (see Conversation.Section) -->
+            <ListBox.GroupStyle>
+              <GroupStyle>
+                <GroupStyle.HeaderTemplate>
+                  <DataTemplate>
+                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SubText}" Margin="16,10,16,4">
+                      <Run Text="{Binding Name, Mode=OneWay}"/><Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=' · {0}'}"/>
+                    </TextBlock>
+                  </DataTemplate>
+                </GroupStyle.HeaderTemplate>
+              </GroupStyle>
+            </ListBox.GroupStyle>
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid>
@@ -370,8 +423,8 @@
                              Visibility="{Binding ShowStatus, Converter={StaticResource B2V}}"/>
                   </Grid>
                   <StackPanel Grid.Column="1" Margin="11,0,6,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="title" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="sub" Text="{Binding ListSubtitle}" FontSize="12" Foreground="{DynamicResource SubText}"
+                    <TextBlock x:Name="title" local:EmojiText.Inline="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="sub" local:EmojiText.Inline="{Binding ListSubtitle}" FontSize="12" Foreground="{DynamicResource SubText}"
                                TextTrimming="CharacterEllipsis" Margin="0,1,0,0" ToolTip="{Binding Subtitle}"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -422,9 +475,9 @@
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" FontSize="11" Foreground="{DynamicResource SubText}"
                                    Margin="6,1,0,0"/>
-                        <TextBlock Text="{Binding Conv.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock local:EmojiText.Inline="{Binding Conv.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                       </DockPanel>
-                      <TextBlock x:Name="snip" Text="{Binding Snippet}" FontSize="12" Foreground="{DynamicResource SubText}"
+                      <TextBlock x:Name="snip" local:EmojiText.Inline="{Binding Snippet}" FontSize="12" Foreground="{DynamicResource SubText}"
                                  TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
                     </StackPanel>
                   </Grid>
@@ -473,6 +526,9 @@
                       Visibility="{Binding IsPerson, Converter={StaticResource B2V}}"/>
               <Button x:Name="ScreenButton" Style="{StaticResource IconButton}" Content="&#xE7F4;"
                       ToolTip="Share your screen, or ask to see theirs"/>
+              <Button x:Name="RemoteButton" Style="{StaticResource IconButton}" Content="&#xE962;"
+                      ToolTip="Control their computer (they have to allow it)"
+                      Visibility="{Binding IsPerson, Converter={StaticResource B2V}}"/>
               <Button x:Name="ChatSearchButton" Style="{StaticResource IconButton}" Content="&#xE721;" ToolTip="Search in this chat (Ctrl+F)"/>
               <Button x:Name="MediaButton" Style="{StaticResource IconButton}" Content="&#xE91B;" ToolTip="Shared media, files and links"/>
               <Button x:Name="ConvMenuButton" Style="{StaticResource IconButton}" Content="&#xE712;" ToolTip="More options"/>
@@ -484,9 +540,9 @@
                        Visibility="{Binding ShowStatus, Converter={StaticResource B2V}}"/>
             </Grid>
             <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-              <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock local:EmojiText.Inline="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <TextBlock x:Name="HeaderLine" FontSize="12" Foreground="{DynamicResource SubText}"
-                         TextTrimming="CharacterEllipsis" Margin="0,1,0,0"><Run Text="{Binding HeaderMain, Mode=OneWay}"/><Run Text="{Binding HeaderIpSep, Mode=OneWay}"/><Hyperlink
+                         TextTrimming="CharacterEllipsis" Margin="0,1,0,0"><Span local:EmojiText.Inline="{Binding HeaderMain}"/><Run Text="{Binding HeaderIpSep, Mode=OneWay}"/><Hyperlink
                   x:Name="IpLink" Foreground="{DynamicResource SubText}" ToolTip="Open their shared folders in File Explorer"><Run Text="{Binding HeaderIp, Mode=OneWay}"/></Hyperlink><Run Text="{Binding HeaderVersion, Mode=OneWay}"/></TextBlock>
             </StackPanel>
           </DockPanel>
@@ -544,7 +600,7 @@
               <Border BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="10,1,0,1" Background="Transparent">
                 <StackPanel>
                   <TextBlock Text="{Binding PinTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
-                  <TextBlock Text="{Binding PinText}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock local:EmojiText.Inline="{Binding PinText}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
               </Border>
             </Button>
@@ -622,6 +678,9 @@
                     ToolTip="Send (Enter)" VerticalAlignment="Bottom"/>
             <Button x:Name="EmojiButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76E;"
                     ToolTip="Emoji" VerticalAlignment="Bottom" Margin="0,0,4,0"/>
+            <Button x:Name="GifButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="GIF" FontFamily="{DynamicResource UiFont}"
+                    FontSize="11" FontWeight="Bold" ToolTip="My GIFs" VerticalAlignment="Bottom" Margin="0,0,2,0"
+                    Visibility="{Binding CanSendFiles, Converter={StaticResource B2V}}"/>
             <Button x:Name="MustReadButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE789;"
                     ToolTip="Send as a must-read announcement: everyone confirms they've read it, and you see who has"
                     VerticalAlignment="Bottom" Margin="0,0,2,0" Visibility="Collapsed"/>

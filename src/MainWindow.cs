@@ -154,6 +154,9 @@ namespace Hallway
             buzzButton.Click += (s, e) => Buzz();
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
+            InitUpdates();
+            InitGifs();
+            EmojiText.OpenLink = OpenLink;
             InitEmoji();
             InitSocial();
             // Reaching the top of a chat loads the earlier messages by itself.
@@ -185,6 +188,7 @@ namespace Hallway
             // ---- sidebar
             view = new ListCollectionView(svc.Conversations);
             view.CustomSort = new ConvSorter();
+            view.GroupDescriptions.Add(new PropertyGroupDescription("SectionTitle"));
             view.Filter = FilterConv;
             convList.ItemsSource = view;
             convList.PreviewMouseRightButtonUp += OnConvListRightClick;
@@ -381,7 +385,7 @@ namespace Hallway
 
         void ShowToast(string text)
         {
-            toastText.Text = text;
+            EmojiText.SetInline(toastText, text);
             toast.Visibility = Visibility.Visible;
             toastTimer.Stop();
             toastTimer.Start();
@@ -573,7 +577,7 @@ namespace Hallway
 
         void OpenSettings()
         {
-            if (Dialogs.ShowSettings(W, svc))
+            if (Dialogs.ShowSettings(W, svc, updater))
             {
                 Theme.Apply(svc.Settings.Dark);
                 Theme.ApplyFont(svc.Settings.FontName, svc.Settings.FontSize);
@@ -653,7 +657,7 @@ namespace Hallway
             if (!msgLists.TryGetValue(c, out list))
             {
                 if (msgLists.Count == 0) msgContent.Children.Remove(msgList); // the empty placeholder from the layout
-                list = new ItemsControl { ItemTemplate = (DataTemplate)W.FindResource("MsgTemplate"), Focusable = false, ItemsSource = c.Messages };
+                list = new MessageList { ItemTemplate = (DataTemplate)W.FindResource("MsgTemplate"), Focusable = false, ItemsSource = c.Messages };
                 msgLists[c] = list;
                 msgContent.Children.Add(list);
             }
@@ -1187,6 +1191,8 @@ namespace Hallway
                 var link = Util.FindLinks(m.Text).FirstOrDefault();
                 if (link != null) AddItem(msgMenu, "Open link", () => OpenLink(link));
             }
+            if (m.ShowGif) AddGifItems(msgMenu, m);
+            if (m.ShowGif && m.CanCancel && m.FileState != "shared") AddItem(msgMenu, "Cancel sending", () => svc.CancelFile(m));
             if (m.IsFile && m.CanOpen)
             {
                 AddItem(msgMenu, "Open", () => OpenFile(m.LocalPath, false));
@@ -1548,9 +1554,7 @@ namespace Hallway
             if (popup && tray != null)
             {
                 var title = c.Kind == ConvKind.Person ? m.FromName : m.FromName + " in " + c.Title;
-                var body = m.IsFile
-                    ? (m.AutoAccepting ? "Sending you " : "Wants to send you ") + m.FileTitle + " (" + m.FileSizeText + ")"
-                    : m.Text;
+                var body = m.NotifyText;
                 tray.Show(title, body, c);
             }
             else if (svc.Settings.Sounds) Sound.Play();
@@ -1702,6 +1706,94 @@ namespace Hallway
             var img = new DrawingImage(g);
             img.Freeze();
             return img;
+        }
+    }
+
+    /// A chat's message list. Recently viewed chats keep their list in the window (hidden) so switching back is
+    /// instant, but hidden lists must not be part of the accessibility (UI Automation) tree: whenever any program
+    /// on the PC listens to accessibility events (Windows text input, screen readers, mouse tools…), WPF walks the
+    /// whole tree after every layout pass and waits on that program for each change. With 15 kept chats that was
+    /// thousands of elements and froze the window for seconds, mostly when clicking a chat.
+    sealed class MessageList : ItemsControl
+    {
+        public MessageList()
+        {
+            IsVisibleChanged += (s, e) =>
+            {
+                var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(this);
+                if (peer != null) peer.InvalidatePeer();
+            };
+        }
+
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer()
+        {
+            return new ListPeer(this);
+        }
+
+        sealed class ListPeer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+        {
+            Dictionary<FrameworkElement, MessagePeer> peers = new Dictionary<FrameworkElement, MessagePeer>();
+
+            public ListPeer(MessageList owner) : base(owner) { }
+
+            /// One accessible item per message (read out as "sender: text, time") instead of the ~20 elements each
+            /// bubble is drawn with. Files, screen shares and must-read notes keep their inner buttons.
+            protected override List<System.Windows.Automation.Peers.AutomationPeer> GetChildrenCore()
+            {
+                var list = (MessageList)Owner;
+                if (!list.IsVisible) { peers.Clear(); return null; }
+                var result = new List<System.Windows.Automation.Peers.AutomationPeer>();
+                var next = new Dictionary<FrameworkElement, MessagePeer>();
+                for (int i = 0; i < list.Items.Count; i++)
+                {
+                    var box = list.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement;
+                    var m = list.Items[i] as ChatMessage;
+                    if (box == null || m == null) continue;
+                    MessagePeer p;
+                    if (!peers.TryGetValue(box, out p) || p.Message != m) p = new MessagePeer(box, m);
+                    next[box] = p;
+                    result.Add(p);
+                }
+                peers = next;
+                return result;
+            }
+
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()
+            {
+                return System.Windows.Automation.Peers.AutomationControlType.List;
+            }
+
+            protected override string GetClassNameCore() { return "MessageList"; }
+        }
+
+        sealed class MessagePeer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+        {
+            public readonly ChatMessage Message;
+
+            public MessagePeer(FrameworkElement box, ChatMessage m) : base(box) { Message = m; }
+
+            bool Interactive { get { return Message.IsFile || Message.IsScreen || Message.IsMustRead; } }
+
+            protected override List<System.Windows.Automation.Peers.AutomationPeer> GetChildrenCore()
+            {
+                return Interactive ? base.GetChildrenCore() : null;
+            }
+
+            protected override string GetNameCore()
+            {
+                var m = Message;
+                if (m.IsSystem) return m.Text ?? "";
+                var who = m.Mine ? "You" : m.FromName;
+                var what = m.IsDeleted ? "This message was deleted" : m.IsGif ? "GIF " + m.FileName : m.IsFile ? "File " + m.FileName : m.Text;
+                return who + ": " + what + ", " + m.TimeText;
+            }
+
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()
+            {
+                return System.Windows.Automation.Peers.AutomationControlType.ListItem;
+            }
+
+            protected override string GetClassNameCore() { return "Message"; }
         }
     }
 }

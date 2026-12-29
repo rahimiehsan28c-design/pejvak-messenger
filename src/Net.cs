@@ -66,6 +66,8 @@ namespace Hallway
         public Action<IPAddress, SocketError> ConnectFailed;
         /// A viewer wants to watch my screen share (connection, stream, request frame, their address).
         public Action<TcpClient, NetworkStream, Dictionary<string, object>, IPAddress> ScreenWatchRequested;
+        /// A colleague's computer asks for the new version we're passing on ("info" or a file's checksum).
+        public Action<Stream, string> UpdateRequested;
         public static Action<string> Log;
 
         public NetCore(string myId, int udpPort = DefaultUdpPort, int tcpBase = DefaultTcpPort)
@@ -347,6 +349,13 @@ namespace Hallway
                         else WriteFrame(s, new Dictionary<string, object> { { "app", AppTag }, { "t", "refused" } });
                         return;
                     }
+                    if (t == "updateget")
+                    {
+                        var ur = UpdateRequested;
+                        s.WriteTimeout = 30000;
+                        if (ur != null) ur(s, Json.Str(f, "what")); else SendRefused(s);
+                        return;
+                    }
                     if (t == "presence" || t == "hello") { var h = PresenceReceived; if (h != null) h(f, from); }
                     else { var h = FrameReceived; if (h != null) h(f, from); }
                     WriteFrame(s, new Dictionary<string, object> { { "app", AppTag }, { "t", "ack" }, { "id", Json.Str(f, "id") } });
@@ -519,6 +528,23 @@ namespace Hallway
                     if (c != null) c.Close();
                 }
             });
+        }
+
+        // ---------------------------------------------------------------- updates
+
+        /// Asks a computer for its new version: what is "info" or a file's checksum. read gets the reply and the stream.
+        public void GetUpdate(IPAddress addr, int port, string what, Action<Dictionary<string, object>, Stream> read)
+        {
+            using (var c = Connect(addr, port, 4000))
+            {
+                var s = c.GetStream();
+                s.ReadTimeout = 30000;
+                s.WriteTimeout = 10000;
+                WriteFrame(s, new Dictionary<string, object> { { "app", AppTag }, { "t", "updateget" }, { "what", what }, { "from", myId } });
+                var reply = ReadFrame(s);
+                if (reply == null || Json.Str(reply, "t") != "ready") throw new IOException("They're busy or no longer have it");
+                read(reply, s);
+            }
         }
 
         // ---------------------------------------------------------------- screen sharing

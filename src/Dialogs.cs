@@ -109,7 +109,7 @@ namespace Hallway
             }
         }
 
-        public static bool ShowSettings(Window owner, ChatService svc)
+        public static bool ShowSettings(Window owner, ChatService svc, Updater updater)
         {
             var w = Load("Settings.xaml", owner);
             var st = svc.Settings;
@@ -176,6 +176,10 @@ namespace Hallway
             var autoOptions = F<StackPanel>(w, "AutoAcceptOptions");
             var autoChips = new[] { F<RadioButton>(w, "AutoAny"), F<RadioButton>(w, "Auto100"), F<RadioButton>(w, "Auto1G") };
             autoAccept.IsChecked = st.AutoAcceptFiles;
+            var autoGifs = F<CheckBox>(w, "AutoGifsBox");
+            var playGifs = F<CheckBox>(w, "PlayGifsBox");
+            autoGifs.IsChecked = st.AutoGifs ?? true;
+            playGifs.IsChecked = st.PlayGifs ?? true;
             int limit = st.AutoAcceptMaxMB ?? 1024;
             (autoChips.FirstOrDefault(rb => (string)rb.Tag == limit.ToString(CultureInfo.InvariantCulture)) ?? autoChips[2]).IsChecked = true;
             Action syncAuto = () =>
@@ -213,6 +217,39 @@ namespace Hallway
             cursorBox.IsChecked = st.ScreenCursor ?? true;
             var requestsBox = F<CheckBox>(w, "ScreenRequestsBox");
             requestsBox.IsChecked = st.ScreenRequests ?? true;
+
+            // Dates, with today as the example
+            bool persianNow = Dates.Persian;
+            var datesPersian = F<RadioButton>(w, "DatesPersian");
+            var datesWestern = F<RadioButton>(w, "DatesWestern");
+            Dates.Persian = true;
+            datesPersian.Content = "Persian (" + Dates.Full(DateTime.Today) + ")";
+            Dates.Persian = false;
+            datesWestern.Content = "Western (" + Dates.Full(DateTime.Today) + ")";
+            Dates.Persian = persianNow;
+            (persianNow ? datesPersian : datesWestern).IsChecked = true;
+
+            // Updates
+            var autoUpdate = F<CheckBox>(w, "AutoUpdateBox");
+            autoUpdate.IsChecked = st.AutoUpdate ?? true;
+            var updateCheck = F<Button>(w, "UpdateCheck");
+            F<TextBlock>(w, "VersionText").Text = "Version " + Brand.Version;
+            var updateStatus = F<TextBlock>(w, "UpdateStatus");
+            Action showUpdate = () =>
+            {
+                var s = updater != null ? updater.State : UpdateState.Idle;
+                updateCheck.IsEnabled = updater != null && Updater.Enabled && s != UpdateState.Downloading && s != UpdateState.Ready;
+                updateStatus.Text = "Version " + Brand.Version + (updater != null ? updater.StatusText : "");
+            };
+            showUpdate();
+            if (updater != null)
+            {
+                updater.Changed += showUpdate;
+                w.Closed += (s, e) => updater.Changed -= showUpdate;
+                updateCheck.Click += (s, e) => updater.Check(svc.UpdateSources(), true);
+                F<Button>(w, "PushUpdate").Click += (s, e) => PushDialog.Build(w, svc, updater).ShowDialog();
+            }
+            F<Button>(w, "WhatsNewButton").Click += (s, e) => WhatsNew.Show(w, Changelog.BuiltIn());
 
             // Fonts: the default first, then everything installed on this PC.
             var def = Theme.DefaultFontName();
@@ -284,6 +321,8 @@ namespace Hallway
                 st.ReadReceipts = receipts.IsChecked == true;
                 st.TaskbarOnMessage = taskbar.IsChecked == true;
                 st.AutoAcceptFiles = autoAccept.IsChecked == true;
+                st.AutoGifs = autoGifs.IsChecked == true;
+                st.PlayGifs = GifView.AutoPlay = playGifs.IsChecked == true;
                 var chip = autoChips.FirstOrDefault(rb => rb.IsChecked == true);
                 st.AutoAcceptMaxMB = chip != null ? int.Parse((string)chip.Tag, CultureInfo.InvariantCulture) : 1024;
                 var mon = monitorChips.FirstOrDefault(rb => rb.IsChecked == true);
@@ -301,6 +340,9 @@ namespace Hallway
                                   autoAway.IsChecked == true, dark.IsChecked == true, lines,
                                   fc != null ? fc.Name : null, SelectedSize(sizes));
                 st.StartWithWindows = startup.IsChecked == true;
+                st.AutoUpdate = autoUpdate.IsChecked == true;
+                bool wantPersian = datesPersian.IsChecked == true;
+                if (wantPersian != Dates.Persian) svc.SetDateStyle(wantPersian ? "persian" : "western");
                 svc.SaveSettings();
                 try { Startup.Set(Program.Profile, startup.IsChecked == true); }
                 catch (Exception ex) { Log.Write("startup: " + ex.Message); }
@@ -346,8 +388,8 @@ namespace Hallway
             };
             list.ItemsSource = view;
             filter.TextChanged += (s, e) => view.Refresh();
-            F<TextBlock>(w, "PreviewText").Text = (msgs.Count == 1 ? ChatService.SnippetOf(msgs[0]) : msgs.Count + " messages") +
-                (anyFile ? "   (files can go to people who are online, or to Saved messages)" : "");
+            EmojiText.SetInline(F<TextBlock>(w, "PreviewText"), (msgs.Count == 1 ? ChatService.SnippetOf(msgs[0]) : msgs.Count + " messages") +
+                (anyFile ? "   (files can go to people who are online, or to Saved messages)" : ""));
             var err = F<TextBlock>(w, "ErrorText");
             List<Conversation> result = null;
             F<Button>(w, "SendButton").Click += (s, e) =>

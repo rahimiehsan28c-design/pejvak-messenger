@@ -74,6 +74,16 @@ namespace Hallway
         {
             Store = store;
             this.post = post;
+            Gifs = new GifLibrary(store);
+        }
+
+        public readonly GifLibrary Gifs;
+
+        /// Sends a GIF from the library.
+        public ChatMessage SendGif(Conversation c, SavedGif g)
+        {
+            Gifs.Used(g);
+            return SendFile(c, g.Path, null, g.Name);
         }
 
         public string MyId { get { return Settings.Id; } }
@@ -92,6 +102,7 @@ namespace Hallway
         public void Load()
         {
             Settings = Store.LoadSettings();
+            Dates.Persian = Dates.IsPersian(Settings.DateStyle);
             ChatMessage.SelfId = Settings.Id;
             Everyone = new Conversation { Id = "everyone", Kind = ConvKind.Everyone };
             AddConv(Everyone);
@@ -192,6 +203,7 @@ namespace Hallway
             Net.IncomingFileCompleted = (x, ok, err) => Post(() => OnIncomingDone(x, ok, err));
             Net.NetworkChanged = () => Post(() => { Announce("hello"); Sweep(); });
             Net.ScreenWatchRequested = OnScreenWatch;
+            Net.UpdateRequested = (s, what) => { var u = Updates; if (u != null) u.Serve(s, what); else NetCore.SendRefused(s); };
             Net.ConnectFailed = (a, err) => Post(() => OnConnectFailed(a, err));
             Net.Start();
             Announce("hello");
@@ -280,12 +292,72 @@ namespace Hallway
 
         Dictionary<string, object> MyPresence()
         {
-            return new Dictionary<string, object>
+            var d = new Dictionary<string, object>
             {
                 { "name", Settings.Name }, { "host", Environment.MachineName }, { "user", Environment.UserName },
                 { "status", Settings.Status }, { "note", Settings.Note ?? "" }, { "av", Settings.AvatarHash ?? "" }, { "ver", VersionText }
             };
+            var offer = Updates != null ? Updates.Offer : null;
+            if (offer != null)
+            {
+                d["upd"] = offer.Info.Version;
+                if (offer.Info.Push) d["updnow"] = true;
+                d["updfor"] = string.Join(",", offer.Files.Keys.ToArray());
+            }
+            return d;
         }
+
+        /// Gets new versions from colleagues' computers and passes them on (set by the window).
+        public Updater Updates;
+
+        /// Colleagues online now whose computers have a version to pass on.
+        public List<UpdateSource> UpdateSources()
+        {
+            var r = new List<UpdateSource>();
+            foreach (var p in peers.Values.Where(x => x.Online && x.UpdateVersion != null && Net != null))
+            {
+                var at = Candidates(p);
+                int port = p.Port;
+                Action<string, Action<Dictionary<string, object>, Stream>> get = (what, read) =>
+                {
+                    Exception problem = null;
+                    bool answered = false;
+                    foreach (var ip in at)
+                    {
+                        try { Net.GetUpdate(ip, port, what, (reply, s) => { answered = true; read(reply, s); }); return; }
+                        catch (Exception ex) { problem = ex; if (answered) break; }
+                    }
+                    throw problem ?? new IOException("No address known");
+                };
+                r.Add(new UpdateSource
+                {
+                    Id = p.Id, Name = p.Name, Version = p.UpdateVersion, Push = p.UpdatePush, Platforms = p.UpdatePlatforms,
+                    Describe = () =>
+                    {
+                        string[] d = null;
+                        get("info", (reply, s) => d = new[] { Json.Str(reply, "json"), Json.Str(reply, "sig") });
+                        return d;
+                    },
+                    Download = (f, to, progress) => get(f.Sha256, (reply, s) =>
+                    {
+                        var buf = new byte[1 << 16];
+                        long left = f.Size;
+                        while (left > 0)
+                        {
+                            int n = s.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                            if (n <= 0) throw new IOException("The connection was closed");
+                            to.Write(buf, 0, n);
+                            left -= n;
+                            progress(f.Size - left);
+                        }
+                    })
+                });
+            }
+            return r;
+        }
+
+        /// Tells the network at once that there's a new version here.
+        public void AnnounceUpdate() { Announce("here"); }
 
         // ================================================================ profile photos
 
@@ -393,6 +465,7 @@ namespace Hallway
             }
             foreach (var c in convs.Values)
                 if (c.Typing != null && now > c.TypingUntil) c.Typing = null;
+            if (newFile != null && now - newFileAt >= NewFileFor) MarkNewFile(null);
             AutoAwayCheck();
         }
 
@@ -458,6 +531,20 @@ namespace Hallway
 
         public void SaveSettings() { Store.SaveSettings(Settings); }
 
+        /// "persian" or "western"; every open chat follows straight away.
+        public void SetDateStyle(string style)
+        {
+            Settings.DateStyle = style;
+            SaveSettings();
+            bool persian = Dates.IsPersian(style);
+            if (persian == Dates.Persian) return;
+            Dates.Persian = persian;
+            foreach (var c in Conversations) foreach (var m in c.Messages) m.RefreshDates();
+        }
+
+        /// Files being sent or received right now.
+        public bool HasTransfers { get { return transfers.Count > 0; } }
+
         void Announce(string type)
         {
             lastAnnounce = DateTime.UtcNow;
@@ -496,13 +583,17 @@ namespace Hallway
 
             bool isNew = p == null;
             if (isNew) { p = new Peer { Id = id }; peers[id] = p; }
-            string oldName = p.Name, oldHost = p.Host;
+            string oldName = p.Name, oldHost = p.Host, oldStatus = p.Status;
             p.Name = Util.Clean(Json.Str(d, "name"), 64) ?? "Unknown";
             p.Host = Util.Clean(Json.Str(d, "host"), 64) ?? "";
             p.User = Util.Clean(Json.Str(d, "user"), 64) ?? "";
             p.Status = NormStatus(Json.Str(d, "status"));
             p.Note = Util.Clean(Json.Str(d, "note"), 140) ?? "";
             p.Version = Util.Clean(Json.Str(d, "ver"), 40);
+            var upd = Json.Str(d, "upd");
+            p.UpdateVersion = UpdateInfo.IsVersion(upd) ? upd : null;
+            p.UpdatePush = Json.Bool(d, "updnow");
+            p.UpdatePlatforms = (Json.Str(d, "updfor") ?? "").Split(',');
             p.Port = port;
             NoteAddress(p, addr, d);
             p.LastSeen = DateTime.UtcNow;
@@ -511,7 +602,7 @@ namespace Hallway
             bool cameOnline = !p.Online;
             p.Online = true;
             if (isNew || cameOnline || oldName != p.Name || oldHost != p.Host) SaveContacts();
-            if (cameOnline || oldName != p.Name) OnPeersChanged();
+            if (cameOnline || oldName != p.Name || oldStatus != p.Status) OnPeersChanged(); // the chat list is grouped by status
             if (cameOnline) { FlushPending(p); SharePeers(p); }
             CheckAvatar(p, Json.Str(d, "av"));
             if (t == "hello") SendVia(p, Net.BuildPresence("presence"), Candidates(p), 0, null);
@@ -571,15 +662,14 @@ namespace Hallway
             return c;
         }
 
-        /// Order of the chat list: the most recent message first. Chats with no messages yet come after,
-        /// people who are online first, then by name.
+        /// Order of the chat list: by section (pinned, online, away, busy, groups, offline), and within one the most
+        /// recent message first. Chats with no messages yet come after, by name.
         public static int CompareForList(Conversation x, Conversation y)
         {
-            if (x.IsPinned != y.IsPinned) return x.IsPinned ? -1 : 1;
-            if (x.IsPinned) return x.PinRank.CompareTo(y.PinRank);
-            int r = y.LastActivity.CompareTo(x.LastActivity);
+            int r = x.Section.CompareTo(y.Section);
             if (r != 0) return r;
-            r = (y.IsOnline ? 1 : 0).CompareTo(x.IsOnline ? 1 : 0);
+            if (x.IsPinned) return x.PinRank.CompareTo(y.PinRank);
+            r = y.LastActivity.CompareTo(x.LastActivity);
             if (r != 0) return r;
             return string.Compare(x.Title, y.Title, StringComparison.CurrentCultureIgnoreCase);
         }
@@ -657,7 +747,7 @@ namespace Hallway
                 case "ack": OnAck(p, f); break;
                 case "screen": OnScreen(p, f); break;
                 case "screenend": OnScreenEnd(p, f); break;
-                case "screenask": OnScreenAsk(p); break;
+                case "screenask": OnScreenAsk(p, f); break;
                 case "screendeny": OnScreenDeny(p, f); break;
             }
         }
@@ -734,7 +824,7 @@ namespace Hallway
         {
             if (m == null) return "";
             if (m.Kind == "deleted") return m.Mine ? "You deleted a message" : "Message deleted";
-            var s = m.Kind == "file" ? "📎 " + m.FileTitle : (m.Text ?? "");
+            var s = m.IsGif ? "GIF" : m.Kind == "file" ? "📎 " + m.FileTitle : (m.Text ?? "");
             s = s.Replace('\r', ' ').Replace('\n', ' ').Trim();
             return s.Length > 140 ? s.Substring(0, 140) + "…" : s;
         }
@@ -962,7 +1052,7 @@ namespace Hallway
                 }
                 else if (m.Kind == "file" && m.CanOpen && t.CanSendFiles && (t.Kind == ConvKind.Saved || t.IsOnline))
                 {
-                    if (SendFile(t, m.LocalPath, origin) != null) sent++;
+                    if (SendFile(t, m.LocalPath, origin, m.IsGif ? m.FileName : null) != null) sent++; // library files have made-up names
                 }
             }
             return sent;
@@ -1151,11 +1241,11 @@ namespace Hallway
                 {
                     day = m.Time;
                     sb.AppendLine();
-                    sb.AppendLine("— " + m.Time.ToString("D") + " —");
+                    sb.AppendLine("— " + Dates.Full(m.Time) + " —");
                 }
                 var who = m.Kind == "system" ? "" : (m.Mine ? Settings.Name : m.FromName) + ": ";
                 var body = m.Kind == "file" ? "[file] " + m.FileName + " (" + m.FileSizeText + ")" : m.Text;
-                sb.AppendLine(m.Time.ToString("t") + "  " + who + body);
+                sb.AppendLine(Dates.Clock(m.Time) + "  " + who + body);
             }
             return sb.ToString();
         }
@@ -1755,7 +1845,7 @@ namespace Hallway
         public void SendFile(Conversation c, string path) { SendFile(c, path, null); }
 
         /// Sends a file, or a folder (zipped automatically and unpacked on arrival).
-        public ChatMessage SendFile(Conversation c, string path, string forwardedFrom)
+        public ChatMessage SendFile(Conversation c, string path, string forwardedFrom, string name = null)
         {
             if (c == null || !c.CanSendFiles || string.IsNullOrEmpty(path)) return null;
             if (Directory.Exists(path)) return SendFolder(c, path, forwardedFrom);
@@ -1765,7 +1855,7 @@ namespace Hallway
             var m = new ChatMessage
             {
                 Id = Util.NewId(), ConvId = c.Id, Kind = "file", FromId = MyId, FromName = Settings.Name, Mine = true,
-                Time = DateTime.Now, XferId = Util.NewId(), FileName = fi.Name, FileSize = fi.Length, LocalPath = fi.FullName,
+                Time = DateTime.Now, XferId = Util.NewId(), FileName = name ?? fi.Name, FileSize = fi.Length, LocalPath = fi.FullName,
                 Forwarded = forwardedFrom
             };
             if (c.Kind == ConvKind.Saved)
@@ -1909,6 +1999,7 @@ namespace Hallway
         /// Auto-accept is on, the file is within the size limit, and it isn't a program or script.
         bool ShouldAutoAccept(ChatMessage m)
         {
+            if (m.IsGif && (Settings.AutoGifs ?? true) && Gifs.HasRoom(m.FileSize)) return true;
             if (!Settings.AutoAcceptFiles) return false;
             if (!m.IsFolder && Util.IsRisky(m.FileName)) return false;
             long limitMB = Settings.AutoAcceptMaxMB ?? 1024;
@@ -1918,7 +2009,7 @@ namespace Hallway
         public void AcceptFile(ChatMessage m)
         {
             if (m == null || m.Mine || m.FileState != "offered") return;
-            var dir = DownloadDir();
+            var dir = m.AutoAccepting && m.IsGif ? Gifs.ReceivedDir : DownloadDir();
             string path;
             try
             {
@@ -2064,10 +2155,24 @@ namespace Hallway
             m.SpeedText = secs > 0.3 ? Util.FormatSize((long)(done / secs)) + "/s" : "";
         }
 
+        // The file that arrived last stands out in its chat for a few minutes, or until the next one arrives.
+        internal TimeSpan NewFileFor = TimeSpan.FromMinutes(5);
+        ChatMessage newFile;
+        DateTime newFileAt;
+
+        internal void MarkNewFile(ChatMessage m)
+        {
+            if (newFile != null) newFile.IsNewFile = false;
+            newFile = m;
+            newFileAt = DateTime.UtcNow;
+            if (m != null) m.IsNewFile = true;
+        }
+
         void SetFileState(ChatMessage m, string state, string err = null)
         {
             m.Error = err;
             m.FileState = state;
+            if (state == "done" && !m.Mine && !m.IsGif) MarkNewFile(m);
             if (state == "done" || state == "failed" || state == "declined" || state == "cancelled")
             {
                 transfers.Remove(m.XferId);

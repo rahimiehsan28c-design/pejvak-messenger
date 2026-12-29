@@ -87,7 +87,7 @@ namespace Hallway
             ClearReply();
             editing = m;
             replyNameText.Text = "Editing message";
-            replyTextText.Text = m.Text;
+            EmojiText.SetInline(replyTextText, m.Text);
             replyBar.Visibility = Visibility.Visible;
             restoringDraft = true;
             composer.Text = m.Text;
