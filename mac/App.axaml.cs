@@ -36,6 +36,7 @@ namespace Hallway
             desktop = ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
             if (desktop != null)
             {
+                Dates.HalfSpace = "\u202F";
                 Resources["RevealLabel"] = Platform.RevealLabel;
                 Resources["SettingsTip"] = "Settings (" + Platform.Cmd + ",)";
                 Resources["ChatSearchTip"] = "Search in this chat (" + Platform.Cmd + "F)";

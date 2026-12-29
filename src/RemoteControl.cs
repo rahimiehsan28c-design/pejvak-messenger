@@ -57,6 +57,65 @@ namespace Hallway
 
         readonly Dictionary<string, DateTime> controlAskReceived = new Dictionary<string, DateTime>();
 
+        // ---------------------------------------------------------------- one-step remote control
+        // The asker sends one request; the other person says yes or no once. Yes starts sharing their screen and allows
+        // control for that share only. With an older version on their side it turns into the two-step way by itself.
+
+        /// Someone asked to see and control this computer in one go.
+        public event Action<Peer> RemoteAsked;
+        /// The screen I asked to control is now shared with me: open it and ask for control.
+        public event Action<ChatMessage> RemoteReady;
+
+        readonly Dictionary<string, DateTime> remoteWanted = new Dictionary<string, DateTime>();
+        string grantPeer, grantShare;
+        DateTime grantUntil;
+
+        /// False for Macs and Linux PCs, which can't be controlled yet.
+        public static bool CanBeControlled(Peer p)
+        {
+            return p != null && (p.Version == null || (p.Version.IndexOf("Mac", StringComparison.Ordinal) < 0 && p.Version.IndexOf("Linux", StringComparison.Ordinal) < 0));
+        }
+
+        /// A screen this person is already sharing with me, or null.
+        public ChatMessage LiveScreenFrom(Peer p)
+        {
+            return p == null ? null : liveScreens.Values.FirstOrDefault(m => m.FromId == p.Id && m.ScreenLive);
+        }
+
+        /// False when offline or asked less than 30 seconds ago (see ScreenAskWait).
+        public bool AskForRemote(Conversation c)
+        {
+            if (!AskForScreen(c, true)) return false;
+            remoteWanted[c.Peer.Id] = DateTime.UtcNow;
+            return true;
+        }
+
+        void RemoteShareArrived(Peer p, ChatMessage m)
+        {
+            DateTime asked;
+            if (!remoteWanted.TryGetValue(p.Id, out asked)) return;
+            remoteWanted.Remove(p.Id);
+            if ((DateTime.UtcNow - asked).TotalMinutes > 5) return;
+            var h = RemoteReady;
+            if (h != null) h(m);
+        }
+
+        /// I said yes to a one-step request: this person may take control of this share once without asking again.
+        public void AllowRemote(Peer p, ScreenShare s)
+        {
+            if (p == null || s == null) return;
+            grantPeer = p.Id;
+            grantShare = s.Id;
+            grantUntil = DateTime.UtcNow.AddMinutes(2);
+        }
+
+        bool UseGrant(Peer p, ScreenShare s)
+        {
+            if (grantPeer != p.Id || grantShare != s.Id) return false;
+            grantPeer = grantShare = null;
+            return DateTime.UtcNow <= grantUntil;
+        }
+
         // ---------------------------------------------------------------- viewer
 
         public bool AskControl(ChatMessage screen)
@@ -93,6 +152,7 @@ namespace Hallway
             bool watching;
             lock (s.Gate) watching = s.ViewerIds.Contains(p.Id);
             if (!watching) return;
+            if (ScreenInput != null && UseGrant(p, s)) { AnswerControl(p, true); return; }
             var now = DateTime.UtcNow;
             DateTime last;
             if (controlAskReceived.TryGetValue(p.Id, out last) && (now - last).TotalSeconds < 10) return;

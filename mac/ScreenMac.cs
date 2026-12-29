@@ -113,6 +113,8 @@ namespace Hallway
             ScreenButton.Click += (s, e) => ShowScreenMenu();
             svc.ShareChanged += OnShareChanged;
             svc.ScreenAsked += OnScreenAsked;
+            svc.RemoteReady += m => { if (!demo) WatchScreen(m, true); };
+            RemoteButton.Click += (s, e) => { if (current != null) ControlTheirComputer(current); };
             svc.PeersChanged += UpdateScreenButton;
         }
 
@@ -151,6 +153,18 @@ namespace Hallway
             if (index < 0) index = await ScreenPicker.Pick(this, svc, screens, c);
             if (index < 0) return;
             if (svc.StartShare(c, index) == null) ShowToast("Couldn't start sharing");
+        }
+
+        /// The one-step way: ask once, and when they agree their screen opens here, already under control.
+        void ControlTheirComputer(Conversation c)
+        {
+            if (c.Kind != ConvKind.Person) return;
+            if (!c.IsOnline) { ShowToast(c.Title + " is offline"); return; }
+            if (!ChatService.CanBeControlled(c.Peer)) { ShowToast(c.Title + "'s computer can't be controlled remotely (only Windows PCs can, for now)"); return; }
+            var live = svc.LiveScreenFrom(c.Peer);
+            if (live != null) { WatchScreen(live, true); return; } // they're sharing already: only the control question is left
+            if (svc.AskForRemote(c)) ShowToast("Asked " + c.Title + " to let you control their computer");
+            else ShowToast("You can ask again in " + svc.ScreenAskWait(c) + " s");
         }
 
         void AskScreen(Conversation c)
@@ -193,11 +207,14 @@ namespace Hallway
             else svc.DeclineScreen(p);
         }
 
-        void WatchScreen(ChatMessage m)
+        void WatchScreen(ChatMessage m) => WatchScreen(m, false);
+
+        void WatchScreen(ChatMessage m, bool control)
         {
             if (m == null || string.IsNullOrEmpty(m.ScreenId)) return;
-            if (viewers.TryGetValue(m.ScreenId, out var v)) { v.Activate(); return; }
+            if (viewers.TryGetValue(m.ScreenId, out var v)) { v.Activate(); if (control) v.RequestControl(); return; }
             v = new ScreenViewer(svc, m);
+            if (control) v.RequestControl();
             viewers[m.ScreenId] = v;
             v.Closed += (s, e) => viewers.Remove(m.ScreenId);
             v.Start();
@@ -539,6 +556,15 @@ namespace Hallway
             keysDown.Clear();
         }
 
+        bool controlWanted;
+
+        /// Asks for control as soon as their picture arrives (before that they don't know we're watching).
+        public void RequestControl()
+        {
+            if (image.Source == null) controlWanted = true;
+            else if (!controlling && !asking) ToggleControl();
+        }
+
         void ToggleControl()
         {
             if (ended || watch == null) return;
@@ -674,6 +700,7 @@ namespace Hallway
             image.Source = bmp;
             old?.Dispose();
             overlay.IsVisible = false;
+            if (controlWanted) { controlWanted = false; RequestControl(); }
         }
 
         void OnEnd(string reason)

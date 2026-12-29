@@ -15,6 +15,10 @@ namespace Hallway
         string version;
         /// Their app version and system, e.g. "1.7.0 · Mac" (null: version 1.6 or older, which didn't say).
         public string Version { get { return version; } set { Set(ref version, value); } }
+        /// A new version their computer can pass on (null: none), and for which systems.
+        public string UpdateVersion;
+        public bool UpdatePush;
+        public string[] UpdatePlatforms;
         bool online;
 
         public string Id { get; set; }
@@ -175,6 +179,19 @@ namespace Hallway
         /// Short start of the last message ("You: see you at 2"), shown under the name in the chat list.
         public string Preview { get { return preview; } set { if (Set(ref preview, value)) Raise("ListSubtitle"); } }
         public bool IsPinned { get { return pinned; } set { if (Set(ref pinned, value)) Raise("IsPinned"); } }
+        /// The part of the chat list this chat is in, top to bottom.
+        public int Section
+        {
+            get
+            {
+                if (pinned) return 0;
+                if (Kind != ConvKind.Person) return 4;
+                if (peer == null || !peer.Online) return 5;
+                return peer.Status == "busy" ? 3 : peer.Status == "away" ? 2 : 1;
+            }
+        }
+        public string SectionTitle { get { return SectionTitles[Section]; } }
+        static readonly string[] SectionTitles = { "Pinned", "Online", "Away", "Busy (DND)", "Groups and channels", "Offline" };
         /// Position among pinned chats (0 = top).
         public int PinRank { get; set; }
         public bool IsBlocked
@@ -334,7 +351,7 @@ namespace Hallway
         public string FromId { get; set; }
         public string FromName { get; set; }
         string text;
-        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsPlainText"); } }
+        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsPlainText", "SystemText"); } }
         public DateTime Time { get; set; }
         public bool Mine { get; set; }
         public bool ShowSender { get; set; }
@@ -524,6 +541,10 @@ namespace Hallway
         bool selected;
         /// Ticked in multi-select mode.
         public bool Selected { get { return selected; } set { Set(ref selected, value); } }
+        bool newFile;
+        /// The file that was received last, for a few minutes (see ChatService.MarkNewFile). Not saved.
+        public bool IsNewFile { get { return newFile; } set { Set(ref newFile, value); } }
+
         bool copied;
         /// Briefly true after the copy button is clicked (shows a check mark).
         public bool Copied { get { return copied; } set { if (Set(ref copied, value)) Raise("CopyGlyph", "CopyTip", "CopyIconKind"); } }
@@ -538,6 +559,8 @@ namespace Hallway
         /// Deleted for everyone by its sender: only a placeholder remains.
         public bool IsDeleted { get { return Kind == "deleted"; } }
         public string DeletedText { get { return Mine ? "You deleted this message" : "This message was deleted"; } }
+        /// The text of a system line (null for real messages, so their text isn't laid out twice).
+        public string SystemText { get { return IsSystem ? Text : null; } }
         /// Text messages with emoji in them (the Windows app draws those in colour).
         public bool HasEmoji { get { return Kind == "text" && Emoji.Contains(Text); } }
         public bool IsPlainText { get { return Kind == "text" && !HasEmoji; } }
@@ -548,8 +571,10 @@ namespace Hallway
         public bool ShowThumb { get { return IsImage && (fileState == "done" || fileState == "shared") && !string.IsNullOrEmpty(localPath); } }
         public string SenderColor { get { return Util.AvatarColor(FromId); } }
         public string SenderLine { get { return string.IsNullOrEmpty(Origin) ? FromName : Origin; } }
-        public string TimeText { get { return Util.FormatTime(Time); } }
-        public string DayText { get { return Util.FormatDay(Time); } }
+        public string TimeText { get { return Dates.Time(Time); } }
+        public string DayText { get { return Dates.Day(Time); } }
+        /// The date style changed in Settings.
+        public void RefreshDates() { Raise("TimeText", "DayText", "Footer"); }
 
         public string StateLabel
         {
@@ -750,7 +775,7 @@ namespace Hallway
         public Conversation Conv { get; set; }
         public ChatMessage Msg { get; set; }
         public string Snippet { get; set; }
-        public string TimeText { get { return Util.FormatTime(Msg.Time); } }
+        public string TimeText { get { return Dates.Time(Msg.Time); } }
         public bool IsRtl { get { return Util.IsRtl(Snippet); } }
     }
 
@@ -781,7 +806,7 @@ namespace Hallway
             }
         }
         public string ThumbPath { get { return IsPhoto ? Path : null; } }
-        public string TimeText { get { return Util.FormatTime(Time); } }
+        public string TimeText { get { return Dates.Time(Time); } }
         public string Glyph
         {
             get

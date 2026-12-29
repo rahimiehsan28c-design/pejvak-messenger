@@ -24,8 +24,8 @@ using WF = System.Windows.Forms;
 [assembly: AssemblyCopyright("Copyright © 2026 Pejvak")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyDescription("Pejvak Messenger, office chat for the local network")]
-[assembly: AssemblyVersion("1.9.0.0")]
-[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyFileVersion("1.10.0.0")]
 
 namespace Hallway
 {
@@ -38,6 +38,17 @@ namespace Hallway
         {
             var snapshot = Arg(args, "--snapshot");
             if (snapshot != null) return Snapshot.Run(snapshot, args.Contains("--dark"), Arg(args, "--view") ?? "chat");
+
+            // Copies in C:\Program Files are updated by running themselves as administrator for a moment.
+            var update = Arg(args, "--install-update");
+            if (update != null) return MainWindow.InstallElevated(update);
+            // Restarted by an update: the old copy has to finish first (only one runs at a time).
+            int oldPid;
+            if (int.TryParse(Arg(args, "--wait-pid"), NumberStyles.None, CultureInfo.InvariantCulture, out oldPid))
+            {
+                try { using (var p = System.Diagnostics.Process.GetProcessById(oldPid)) p.WaitForExit(20000); }
+                catch { } // already gone
+            }
 
             Profile = Arg(args, "--profile");
             if (Profile != null && !Util.ValidId(Profile)) Profile = null;
@@ -68,6 +79,10 @@ namespace Hallway
             App.InitResources(app);
 
             var svc = new ChatService(store, a => app.Dispatcher.BeginInvoke(a));
+#if UPDATE_TEST
+            svc.UdpPort = 47970; // a trial copy never talks to the real office
+            svc.TcpBasePort = 47971;
+#endif
             svc.Load();
             Theme.Apply(svc.Settings.Dark);
             Theme.ApplyFont(svc.Settings.FontName, svc.Settings.FontSize);
@@ -810,7 +825,9 @@ namespace Hallway
             svc.DemoAdd(p, plan);
             svc.DemoAdd(p, Msg(priya, "Perfect, thanks. Can we go over the plan at 2? Notes are on https://pejvakshop.ir/plans", now.AddMinutes(-48)));
             svc.DemoAdd(p, Mine(svc, "2 works. Meeting room B?", now.AddMinutes(-47), "delivered"));
-            svc.DemoAdd(p, File(svc, false, priya, "Desk layout.png", 812004, "done", img("Desk layout.png", "#F58220,#FFB500"), now.AddMinutes(-20), priya.Name));
+            var layout = File(svc, false, priya, "Desk layout.png", 812004, "done", img("Desk layout.png", "#F58220,#FFB500"), now.AddMinutes(-20), priya.Name);
+            svc.DemoAdd(p, layout);
+            svc.MarkNewFile(layout);
             var zip = File(svc, false, priya, "Site photos.zip", 260046848, "transferring", @"C:\x.zip", now.AddMinutes(-4), priya.Name);
             zip.Progress = 64; zip.SpeedText = "96.4 MB/s";
             svc.DemoAdd(p, zip);
@@ -982,7 +999,10 @@ namespace Hallway
             w.ShowActivated = false;
             w.Show();
             if (viewName != "empty") mw.Open(open);
+            if (viewName == "typing" || viewName == "typing-rtl")
+                mw.DemoTyping(viewName == "typing" ? "Great work 🎉👏🏽 see you at 2 👩‍💻 ❤️ (room B 🇮🇷)" : "سلام 😊 خسته نباشید 👉 فردا می‌بینمت 🙏");
             if (viewName == "search") mw.DemoSearch("plan");
+            if (viewName == "update") mw.DemoUpdate();
             if (viewName == "chatsearch") mw.DemoChatSearch("plan");
             if (viewName == "media") mw.DemoMedia(true, "all");
             if (viewName == "photos") mw.DemoMedia(true, "photo");
@@ -994,8 +1014,11 @@ namespace Hallway
             {
                 try
                 {
-                    if (viewName == "settings") { Dialogs.RenderTo = outPath; Dialogs.ShowSettings(w, svc); }
+                    if (viewName == "settings") { Dialogs.RenderTo = outPath; Dialogs.ShowSettings(w, svc, null); }
                     else if (viewName == "newchannel") { Dialogs.RenderTo = outPath; Dialogs.NewConversation(w, svc, true); }
+                    else if (viewName == "whatsnew") WhatsNew.Demo(outPath);
+                    else if (viewName == "push") WhatsNew.Demo(PushDialog.Build(null, svc, null), outPath);
+                    else if (viewName == "countdown") WhatsNew.Demo(new PushCountdown("1.11.0", 60, () => true, () => { }, true).W, outPath);
                     else if (viewName == "menu") RenderMenu(MainWindow.DemoMessageMenu(), w, outPath);
                     else if (viewName == "picker") { Dialogs.RenderTo = outPath; ScreenPicker.Pick(w, svc, svc.Screens(), mc); }
                     else if (viewName == "emoji") RenderElement(mw.DemoEmojiCard(), w, outPath);

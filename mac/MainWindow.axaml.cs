@@ -17,11 +17,47 @@ using Avalonia.Threading;
 
 namespace Hallway
 {
+    /// Message text whose emoji are drawn a bit larger than the letters.
+    public static class BigEmoji
+    {
+        public static readonly AttachedProperty<string> TextProperty =
+            AvaloniaProperty.RegisterAttached<SelectableTextBlock, string>("Text", typeof(BigEmoji));
+        public static string GetText(SelectableTextBlock b) { return b.GetValue(TextProperty); }
+        public static void SetText(SelectableTextBlock b, string v) { b.SetValue(TextProperty, v); }
+
+        static BigEmoji()
+        {
+            TextProperty.Changed.AddClassHandler<SelectableTextBlock>((b, e) => Fill(b));
+            TextBlock.FontSizeProperty.Changed.AddClassHandler<SelectableTextBlock>((b, e) => { if (Emoji.Contains(GetText(b))) Fill(b); });
+        }
+
+        static void Fill(SelectableTextBlock b)
+        {
+            var text = GetText(b);
+            b.Inlines?.Clear();
+            if (!Emoji.Contains(text)) { b.Text = text; return; }
+            b.Text = null;
+            foreach (var part in Emoji.Split(text))
+            {
+                var run = new Avalonia.Controls.Documents.Run(part.Key);
+                if (part.Value) run.FontSize = b.FontSize * 1.3;
+                b.Inlines.Add(run);
+            }
+        }
+    }
+
+    /// A heading in the chat list ("Online · 5").
+    public sealed class ListSection : Bindable
+    {
+        string text;
+        public string Text { get { return text; } set { Set(ref text, value); } }
+    }
+
     public partial class MainWindow : Window
     {
         readonly ChatService svc;
         readonly bool demo;
-        readonly ObservableCollection<Conversation> visible = new ObservableCollection<Conversation>();
+        readonly ObservableCollection<object> visible = new ObservableCollection<object>(); // chats, with a ListSection above each group
         readonly Dictionary<Conversation, string> drafts = new Dictionary<Conversation, string>();
         readonly Dictionary<string, string> mentionIds = new Dictionary<string, string>();
         readonly List<ChatMessage> selected = new List<ChatMessage>();
@@ -53,6 +89,12 @@ namespace Hallway
 
             // ---- sidebar
             ConvList.ItemsSource = visible;
+            ConvList.ContainerPrepared += (s, e) =>
+            {
+                bool chat = e.Index < visible.Count && visible[e.Index] is Conversation;
+                e.Container.IsEnabled = chat; // headings can't be clicked or reached with the arrow keys
+                e.Container.Focusable = chat;
+            };
             ConvList.ContextRequested += OnConvListMenu;
             IpLink.Click += (s, e) => { var ip = current?.HeaderIp; if (ip != null) Platform.OpenShares(ip); };
             ConvList.SelectionChanged += (s, e) =>
@@ -159,6 +201,7 @@ namespace Hallway
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
             InitNetBanner();
+            InitUpdates();
             InitEmoji();
             InitSocial();
             if (svc.Settings.WindowWidth >= 780 && svc.Settings.WindowHeight >= 500)
@@ -270,11 +313,21 @@ namespace Hallway
             return ShowOffline.IsChecked == true || c.IsOnline || c == current || c.HasUnread;
         }
 
+        readonly Dictionary<string, ListSection> sections = new Dictionary<string, ListSection>();
+
         void RefreshList()
         {
             var q = Util.Normalize((SearchBox.Text ?? "").Trim());
-            var list = svc.Conversations.Where(c => Filter(c, q)).ToList();
-            list.Sort(ChatService.CompareForList);
+            var chats = svc.Conversations.Where(c => Filter(c, q)).ToList();
+            chats.Sort(ChatService.CompareForList);
+            var list = new List<object>();
+            foreach (var g in chats.GroupBy(c => c.SectionTitle))
+            {
+                if (!sections.TryGetValue(g.Key, out var head)) sections[g.Key] = head = new ListSection();
+                head.Text = g.Key + " · " + g.Count();
+                list.Add(head);
+                list.AddRange(g);
+            }
             suppressSelection = true;
             try
             {
@@ -315,7 +368,7 @@ namespace Hallway
             if (e.Key == Key.Escape) { SearchBox.Text = ""; RunGlobalSearch(); e.Handled = true; }
             else if (e.Key == Key.Enter)
             {
-                if (visible.FirstOrDefault() is Conversation first) { Open(first); Composer.Focus(); }
+                if (visible.OfType<Conversation>().FirstOrDefault() is Conversation first) { Open(first); Composer.Focus(); }
                 e.Handled = true;
             }
         }
@@ -422,7 +475,7 @@ namespace Hallway
 
         public async void OpenSettings()
         {
-            if (await Dialogs.Settings(this, svc))
+            if (await Dialogs.Settings(this, svc, updater))
             {
                 MacTheme.Apply(svc.Settings.Dark);
                 MacTheme.ApplyFont(svc.Settings.FontName, svc.Settings.FontSize);

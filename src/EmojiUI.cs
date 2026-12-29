@@ -21,6 +21,7 @@ namespace Hallway
 
         void InitEmoji()
         {
+            ((Grid)composer.Parent).Children.Add(new ComposerEmoji(composer, "InputBg"));
             var btn = Find<Button>("EmojiButton");
             btn.Click += (s, e) =>
             {
@@ -113,6 +114,8 @@ namespace Hallway
             emojiPopup.Child = null;
             return card;
         }
+
+        internal void DemoTyping(string text) { composer.Text = text; composer.Select(text.Length, 0); }
 
         void InsertEmoji(string emoji)
         {

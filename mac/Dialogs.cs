@@ -284,11 +284,12 @@ namespace Hallway
 
         // ---------------------------------------------------------------- settings
 
-        public static async Task<bool> Settings(Window owner, ChatService svc)
+        public static async Task<bool> Settings(Window owner, ChatService svc, Updater updater)
         {
             var st = svc.Settings;
             var d = new Dlg("Settings", "Save", 560, scroll: true);
             var body = d.Body;
+            body.Children.Add(UI.Hint("Version " + Brand.Version));
 
             // Profile photo: applied when Save is clicked.
             byte[] newPhoto = null;
@@ -404,6 +405,17 @@ namespace Hallway
             }.Res(Border.BackgroundProperty, "Hover"));
             preview();
 
+            // Dates, with today as the example
+            bool persianNow = Dates.Persian;
+            Dates.Persian = true;
+            var datesPersian = UI.Chip("Persian (" + Dates.Full(DateTime.Today) + ")", "persian", "dates");
+            Dates.Persian = false;
+            var datesWestern = UI.Chip("Western (" + Dates.Full(DateTime.Today) + ")", "western", "dates");
+            Dates.Persian = persianNow;
+            (persianNow ? datesPersian : datesWestern).IsChecked = true;
+            body.Children.Add(UI.Label("Dates"));
+            body.Children.Add(UI.Chips(datesPersian, datesWestern));
+
             // Notifications & presence
             var popups = UI.Check("Show notifications for new messages", st.Popups);
             var sounds = UI.Check("Play sounds", st.Sounds);
@@ -483,6 +495,31 @@ namespace Hallway
             extra.Margin = new Thickness(0, 6, 0, 0);
             body.Children.Add(extra);
 
+            // Updates
+            var autoUpdate = UI.Check("Get new versions automatically", st.AutoUpdate ?? true,
+                                      "From other computers on your network, not the internet. You're told when one is ready to install.");
+            var updateCheck = UI.Btn("Check for updates", "secondary");
+            var whatsNew = UI.Btn("What's new", "secondary");
+            var updateStatus = UI.Hint("");
+            Action showUpdate = () =>
+            {
+                var s = updater?.State ?? UpdateState.Idle;
+                updateCheck.IsEnabled = updater != null && Updater.Enabled && s != UpdateState.Downloading && s != UpdateState.Ready;
+                updateStatus.Text = "Version " + Brand.Version + (updater?.StatusText ?? "");
+            };
+            showUpdate();
+            if (updater != null)
+            {
+                updater.Changed += showUpdate;
+                d.W.Closed += (s, e) => updater.Changed -= showUpdate;
+                updateCheck.Click += (s, e) => updater.Check(svc.UpdateSources(), true);
+            }
+            whatsNew.Click += async (s, e) => await WhatsNew.Show(d.W, Changelog.BuiltIn());
+            body.Children.Add(UI.Label("Updates"));
+            body.Children.Add(autoUpdate);
+            body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 6), Children = { updateCheck, whatsNew } });
+            body.Children.Add(updateStatus);
+
             var ips = svc.Net != null ? string.Join(", ", svc.Net.LocalAddresses()) : "";
             var info = UI.Hint("This " + Platform.Device + ": " + Environment.MachineName + (ips.Length > 0 ? " · " + ips : "") +
                                (svc.Net != null ? " · port " + svc.Net.TcpPort : "") +
@@ -520,6 +557,9 @@ namespace Hallway
             st.ScreenQuality = int.Parse((string)(qChips.FirstOrDefault(rb => rb.IsChecked == true) ?? qChips[1]).Tag, CultureInfo.InvariantCulture);
             st.ScreenCursor = cursorBox.IsChecked == true;
             st.ScreenRequests = requestsBox.IsChecked == true;
+            st.AutoUpdate = autoUpdate.IsChecked == true;
+            bool wantPersian = datesPersian.IsChecked == true;
+            if (wantPersian != Dates.Persian) svc.SetDateStyle(wantPersian ? "persian" : "western");
             if (newPhoto != null) svc.SetAvatar(newPhoto);
             else if (removePhoto) svc.SetAvatar(null);
             svc.ApplySettings(name.Text, note.Text, downloads, sounds.IsChecked == true, popups.IsChecked == true,

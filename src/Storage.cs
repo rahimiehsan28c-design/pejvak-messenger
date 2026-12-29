@@ -50,6 +50,12 @@ namespace Hallway
         public List<string> RecentEmoji { get; set; }
         /// People whose direct messages, files, buzzes and screen requests are ignored.
         public List<string> Blocked { get; set; }
+        /// "persian" or "western" dates; null = Persian when the computer's region is Iran.
+        public string DateStyle { get; set; }
+        /// Look for new versions and install them (null = on).
+        public bool? AutoUpdate { get; set; }
+        /// The version that ran last, to show what's new after an update.
+        public string LastVersion { get; set; }
         /// Chats kept at the top of the list, in this order.
         public List<string> PinnedChats { get; set; }
     }

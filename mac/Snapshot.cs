@@ -50,7 +50,9 @@ namespace Hallway
             svc.DemoAdd(p, FileMsg(svc, true, null, "Floor plan rev C.pdf", 4404019, "done", "/Users/jordan/Documents/Floor plan rev C.pdf", yesterday.AddMinutes(3), priya.Name));
             svc.DemoAdd(p, Msg(priya, "Perfect, thanks. Can we go over the plan at 2? Notes are on https://pejvakshop.ir/plans", now.AddMinutes(-48)));
             svc.DemoAdd(p, Mine(svc, "2 works. Meeting room B?", now.AddMinutes(-47)));
-            svc.DemoAdd(p, FileMsg(svc, false, priya, "Desk layout.png", 812004, "done", DemoImage(dir, "Desk layout.png", 640, "#F58220", "#FFB500", false), now.AddMinutes(-20), priya.Name));
+            var layout = FileMsg(svc, false, priya, "Desk layout.png", 812004, "done", DemoImage(dir, "Desk layout.png", 640, "#F58220", "#FFB500", false), now.AddMinutes(-20), priya.Name);
+            svc.DemoAdd(p, layout);
+            svc.MarkNewFile(layout);
             var zip = FileMsg(svc, false, priya, "Site photos.zip", 260046848, "transferring", "/tmp/x.zip", now.AddMinutes(-4), priya.Name);
             zip.Progress = 64; zip.SpeedText = "96.4 MB/s";
             svc.DemoAdd(p, zip);
@@ -166,6 +168,7 @@ namespace Hallway
             win.Show();
             if (view != "empty") win.Open(open);
             if (view == "netblocked") win.DemoNetBanner();
+            if (view == "update") win.DemoUpdate();
             if (view == "search") win.DemoSearch("plan");
             if (view == "media") win.DemoMedia(true, "all");
             if (view == "photos") win.DemoMedia(true, "photo");
@@ -178,7 +181,8 @@ namespace Hallway
                 try
                 {
                     await Task.Delay(400);
-                    if (view == "settings") { Dialogs.RenderTo = outPath; await Dialogs.Settings(win, svc); }
+                    if (view == "settings") { Dialogs.RenderTo = outPath; await Dialogs.Settings(win, svc, null); }
+                    else if (view == "whatsnew") { Dialogs.RenderTo = outPath; await WhatsNew.Show(win, Changelog.BuiltIn()); }
                     else if (view == "newchannel") { Dialogs.RenderTo = outPath; await Dialogs.NewConversation(win, svc, true); }
                     else if (view == "emoji") await RenderWindow(new Window { Width = 380, SizeToContent = SizeToContent.Height, Content = new Border { Padding = new Thickness(14), Child = win.DemoEmojiContent() } }.Res(Window.BackgroundProperty, "Card") as Window, outPath);
                     else if (view == "picker") { Dialogs.RenderTo = outPath; await ScreenPicker.Pick(win, svc, svc.Screens(), mc); }

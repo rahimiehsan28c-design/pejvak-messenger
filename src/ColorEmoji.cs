@@ -168,11 +168,11 @@ namespace Hallway
         }
 
         /// An emoji picture sized to sit in a line of text.
-        public static FrameworkElement Picture(string emoji, double fontSize)
+        public static FrameworkElement Picture(string emoji, double fontSize, double scale = 1.3)
         {
             var src = Get(emoji);
             if (src == null) return null;
-            double h = Math.Round(fontSize * 1.3);
+            double h = Math.Round(fontSize * scale);
             return new Image { Source = src, Height = h, Stretch = Stretch.Uniform, Tag = emoji, Margin = new Thickness(0.5, 0, 0.5, 0), SnapsToDevicePixels = true };
         }
     }
@@ -185,6 +185,52 @@ namespace Hallway
             DependencyProperty.RegisterAttached("Text", typeof(string), typeof(EmojiText), new PropertyMetadata(null, OnTextChanged));
         public static string GetText(DependencyObject d) { return (string)d.GetValue(TextProperty); }
         public static void SetText(DependencyObject d, string v) { d.SetValue(TextProperty, v); }
+
+        // Emoji are drawn larger than the letters around them, so they're easy to make out.
+        const double InMessage = 1.7, InLine = 1.5;
+
+        /// One-line and system text (a TextBlock or a Span in one): like Text, with the emoji in colour.
+        public static readonly DependencyProperty InlineProperty =
+            DependencyProperty.RegisterAttached("Inline", typeof(string), typeof(EmojiText), new PropertyMetadata(null, OnInlineChanged));
+        public static string GetInline(DependencyObject d) { return (string)d.GetValue(InlineProperty); }
+        public static void SetInline(DependencyObject d, string v) { d.SetValue(InlineProperty, v); }
+
+        static void OnInlineChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            FillInline(d);
+            if (!Emoji.Contains((string)e.NewValue)) return;
+            // The pictures are sized to the text, whose size may only be known once it's on screen.
+            var tb = d as TextBlock;
+            var span = d as Span;
+            if (tb != null && !tb.IsLoaded) { tb.Loaded -= OnInlineLoaded; tb.Loaded += OnInlineLoaded; }
+            if (span != null && !span.IsLoaded) { span.Loaded -= OnInlineLoaded; span.Loaded += OnInlineLoaded; }
+        }
+
+        static void OnInlineLoaded(object sender, RoutedEventArgs e)
+        {
+            var tb = sender as TextBlock;
+            if (tb != null) tb.Loaded -= OnInlineLoaded; else ((Span)sender).Loaded -= OnInlineLoaded;
+            FillInline((DependencyObject)sender);
+        }
+
+        static void FillInline(DependencyObject d)
+        {
+            var text = GetInline(d) ?? "";
+            var tb = d as TextBlock;
+            var span = d as Span;
+            if (tb == null && span == null) return;
+            if (tb != null && !Emoji.Contains(text)) { tb.Text = text; return; }
+            var inlines = tb != null ? tb.Inlines : span.Inlines;
+            double fs = tb != null ? tb.FontSize : span.FontSize;
+            inlines.Clear();
+            foreach (var part in Emoji.Split(text))
+            {
+                var pic = part.Value ? ColorEmoji.Picture(part.Key, fs, InLine) : null;
+                if (pic == null) { inlines.Add(new Run(part.Key)); continue; }
+                pic.Margin = new Thickness(0.5, -2, 0.5, -2); // don't make the line taller than its text
+                inlines.Add(new InlineUIContainer(pic) { BaselineAlignment = BaselineAlignment.Center });
+            }
+        }
 
         const double MaxWidth = 556; // message bubble width minus its padding
 
@@ -210,7 +256,7 @@ namespace Hallway
             var measure = new TextBlock { FontFamily = box.FontFamily, FontSize = fs, FontWeight = box.FontWeight, TextWrapping = TextWrapping.Wrap };
             foreach (var part in Emoji.Split(text))
             {
-                var pic = part.Value ? ColorEmoji.Picture(part.Key, fs) : null;
+                var pic = part.Value ? ColorEmoji.Picture(part.Key, fs, InMessage) : null;
                 if (pic == null)
                 {
                     p.Inlines.Add(new Run(part.Key));
@@ -219,7 +265,7 @@ namespace Hallway
                 else
                 {
                     p.Inlines.Add(new InlineUIContainer(pic) { BaselineAlignment = BaselineAlignment.Center });
-                    var stand = ColorEmoji.Picture(part.Key, fs);
+                    var stand = ColorEmoji.Picture(part.Key, fs, InMessage);
                     measure.Inlines.Add(new InlineUIContainer(stand) { BaselineAlignment = BaselineAlignment.Center });
                 }
             }
@@ -279,6 +325,78 @@ namespace Hallway
 
 namespace Hallway
 {
+    /// Colour emoji in the message box while typing. A TextBox can only draw them in one colour, so this sits on top
+    /// of it and covers each emoji with its colour picture; the text itself isn't touched.
+    sealed class ComposerEmoji : FrameworkElement
+    {
+        struct Spot { public Rect Area; public string Emoji; public bool Selected; }
+
+        static readonly DependencyProperty BackProperty = DependencyProperty.Register("Back", typeof(Brush), typeof(ComposerEmoji),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        readonly TextBox box;
+        List<KeyValuePair<string, bool>> parts; // null: no emoji in the text
+        List<Spot> spots = new List<Spot>();
+
+        public ComposerEmoji(TextBox box, string background)
+        {
+            this.box = box;
+            IsHitTestVisible = false;
+            ClipToBounds = true;
+            SetResourceReference(BackProperty, background);
+            box.TextChanged += (s, e) => { parts = Emoji.Contains(box.Text) ? Emoji.Split(box.Text) : null; };
+            box.SelectionChanged += (s, e) => Place();
+            // Typing, wrapping, scrolling and resizing all end in a layout pass; the pictures move before it's painted.
+            box.LayoutUpdated += (s, e) => Place();
+        }
+
+        void Place()
+        {
+            if (parts == null && spots.Count == 0) return;
+            var found = new List<Spot>();
+            if (parts != null && box.IsVisible && IsLoaded && box.IsArrangeValid)
+            {
+                var toHere = box.TransformToVisual(this);
+                int at = 0;
+                foreach (var part in parts)
+                {
+                    int start = at;
+                    at += part.Key.Length;
+                    if (!part.Value || at > box.Text.Length) continue;
+                    var a = box.GetRectFromCharacterIndex(start);
+                    var b = box.GetRectFromCharacterIndex(at - 1, true);
+                    if (a.IsEmpty || b.IsEmpty || Math.Abs(a.Top - b.Top) > 1) continue;
+                    var r = toHere.TransformBounds(new Rect(a.TopLeft, b.BottomRight));
+                    if (r.Width < 2 || r.Bottom < 0 || r.Top > ActualHeight) continue;
+                    found.Add(new Spot { Area = r, Emoji = part.Key, Selected = start >= box.SelectionStart && at <= box.SelectionStart + box.SelectionLength });
+                }
+            }
+            if (found.Count == spots.Count && !found.Where((f, i) => f.Area != spots[i].Area || f.Emoji != spots[i].Emoji || f.Selected != spots[i].Selected).Any()) return;
+            spots = found;
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            foreach (var s in spots)
+            {
+                var img = ColorEmoji.Get(s.Emoji);
+                if (img == null) continue;
+                // Cover the one-colour emoji (not the caret beside it), then draw the coloured one in its place.
+                var cover = new Rect(s.Area.X + 1, s.Area.Y, Math.Max(s.Area.Width - 1, 1), s.Area.Height);
+                dc.DrawRectangle((Brush)GetValue(BackProperty), null, cover);
+                if (s.Selected)
+                {
+                    dc.PushOpacity(box.SelectionOpacity);
+                    dc.DrawRectangle(box.SelectionBrush, null, cover);
+                    dc.Pop();
+                }
+                double w = s.Area.Width * 1.15, h = w * img.Height / img.Width; // a little larger; the font leaves a gap around it
+                dc.DrawImage(img, new Rect(s.Area.X + (s.Area.Width - w) / 2, s.Area.Y + (s.Area.Height - h) / 2, w, h));
+            }
+        }
+    }
+
     /// Binding helper: an emoji string → its colour picture (used for reaction chips).
     public sealed class EmojiImageConverter : System.Windows.Data.IValueConverter
     {

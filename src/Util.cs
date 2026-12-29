@@ -19,7 +19,7 @@ namespace Hallway
     {
         public const string Name = "Pejvak Messenger";
         /// Shown to colleagues next to your IP address (both apps use the same number).
-        public const string Version = "1.9.0";
+        public const string Version = "1.10.0";
     }
 
     public static class Json
@@ -548,14 +548,6 @@ namespace Hallway
             return d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47;
         }
 
-        public static string FormatDay(DateTime local)
-        {
-            var today = DateTime.Today;
-            if (local.Date == today) return "Today";
-            if (local.Date == today.AddDays(-1)) return "Yesterday";
-            return local.ToString(local.Year == today.Year ? "dddd, d MMMM" : "d MMMM yyyy", CultureInfo.CurrentCulture);
-        }
-
         public static string AvatarColor(string id)
         {
             uint h = 2166136261;
@@ -600,16 +592,6 @@ namespace Hallway
             double m = k / 1024.0;
             if (m < 1024) return m.ToString(m < 10 ? "0.0" : "0") + " MB";
             return (m / 1024.0).ToString("0.00") + " GB";
-        }
-
-        public static string FormatTime(DateTime local)
-        {
-            var time = local.ToString("t", CultureInfo.CurrentCulture);
-            var today = DateTime.Today;
-            if (local.Date == today) return time;
-            if (local.Date == today.AddDays(-1)) return "Yesterday " + time;
-            if (local.Date > today.AddDays(-7)) return local.ToString("ddd", CultureInfo.CurrentCulture) + " " + time;
-            return local.ToString("d MMM", CultureInfo.CurrentCulture) + " " + time;
         }
 
         /// True on Windows; false on macOS (and Linux).

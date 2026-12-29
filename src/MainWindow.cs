@@ -154,6 +154,7 @@ namespace Hallway
             buzzButton.Click += (s, e) => Buzz();
             svc.Buzzed += OnBuzzed;
             InitScreenShare();
+            InitUpdates();
             InitEmoji();
             InitSocial();
             // Reaching the top of a chat loads the earlier messages by itself.
@@ -185,6 +186,7 @@ namespace Hallway
             // ---- sidebar
             view = new ListCollectionView(svc.Conversations);
             view.CustomSort = new ConvSorter();
+            view.GroupDescriptions.Add(new PropertyGroupDescription("SectionTitle"));
             view.Filter = FilterConv;
             convList.ItemsSource = view;
             convList.PreviewMouseRightButtonUp += OnConvListRightClick;
@@ -381,7 +383,7 @@ namespace Hallway
 
         void ShowToast(string text)
         {
-            toastText.Text = text;
+            EmojiText.SetInline(toastText, text);
             toast.Visibility = Visibility.Visible;
             toastTimer.Stop();
             toastTimer.Start();
@@ -573,7 +575,7 @@ namespace Hallway
 
         void OpenSettings()
         {
-            if (Dialogs.ShowSettings(W, svc))
+            if (Dialogs.ShowSettings(W, svc, updater))
             {
                 Theme.Apply(svc.Settings.Dark);
                 Theme.ApplyFont(svc.Settings.FontName, svc.Settings.FontSize);

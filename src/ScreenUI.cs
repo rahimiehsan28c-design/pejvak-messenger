@@ -32,7 +32,43 @@ namespace Hallway
             svc.ShareChanged += OnShareChanged;
             svc.ScreenAsked += OnScreenAsked;
             svc.ControlAsked += OnControlAsked;
+            svc.RemoteAsked += OnRemoteAsked;
+            svc.RemoteReady += m => { if (!demo) WatchScreen(m, true); };
+            Find<Button>("RemoteButton").Click += (s, e) => { if (current != null) ControlTheirComputer(current); };
             svc.PeersChanged += UpdateScreenButton;
+        }
+
+        /// The one-step way: ask once, and when they agree their screen opens here, already under control.
+        void ControlTheirComputer(Conversation c)
+        {
+            if (c.Kind != ConvKind.Person) return;
+            if (!c.IsOnline) { ShowToast(c.Title + " is offline"); return; }
+            if (!ChatService.CanBeControlled(c.Peer)) { ShowToast(c.Title + "'s computer can't be controlled remotely (only Windows PCs can, for now)"); return; }
+            var live = svc.LiveScreenFrom(c.Peer);
+            if (live != null) { WatchScreen(live, true); return; } // they're sharing already: only the control question is left
+            if (svc.AskForRemote(c)) ShowToast("Asked " + c.Title + " to let you control their computer");
+            else ShowToast("You can ask again in " + svc.ScreenAskWait(c) + " s");
+        }
+
+        /// One question for both seeing and controlling this computer; nothing happens without a yes.
+        void OnRemoteAsked(Peer p)
+        {
+            UpdateUnreadBadge();
+            if (demo) return;
+            var c = svc.ConversationWith(p);
+            if (!W.IsVisible) ShowInTaskbar();
+            Native.Flash(W);
+            if (svc.Settings.Sounds) Sound.Play();
+            W.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var text = p.Name + " wants to see your screen and control your computer: your mouse, keyboard and copied text.\n\n" +
+                           "Allow it? You can take back control or stop sharing at any time with the bar at the top of your screen.";
+                var r = W.IsVisible ? MessageBox.Show(W, text, Brand.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                                    : MessageBox.Show(text, Brand.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                var share = r == MessageBoxResult.Yes ? StartScreenShare(c) : null;
+                if (share != null) svc.AllowRemote(p, share);
+                else svc.DeclineScreen(p);
+            }), DispatcherPriority.Background);
         }
 
         /// A viewer asks to use my mouse and keyboard: always my decision, every time.
@@ -79,15 +115,18 @@ namespace Hallway
             if (c.Kind == ConvKind.Person && c.IsOnline) AddItem(menu, "Ask to see " + c.Title + "'s screen", () => AskScreen(c));
         }
 
-        void StartScreenShare(Conversation c)
+        /// The new share, or null when cancelled or not possible.
+        ScreenShare StartScreenShare(Conversation c)
         {
-            if (c.Kind == ConvKind.Person && !c.IsOnline) { ShowToast(c.Title + " is offline"); return; }
+            if (c.Kind == ConvKind.Person && !c.IsOnline) { ShowToast(c.Title + " is offline"); return null; }
             var screens = svc.Screens();
-            if (screens.Count == 0) { ShowToast("Couldn't find a screen to share"); return; }
+            if (screens.Count == 0) { ShowToast("Couldn't find a screen to share"); return null; }
             int index = svc.PreferredScreen(screens);
             if (index < 0) index = ScreenPicker.Pick(W, svc, screens, c);
-            if (index < 0) return;
-            if (svc.StartShare(c, index) == null) ShowToast("Couldn't start sharing");
+            if (index < 0) return null;
+            var share = svc.StartShare(c, index);
+            if (share == null) ShowToast("Couldn't start sharing");
+            return share;
         }
 
         void AskScreen(Conversation c)
@@ -132,12 +171,15 @@ namespace Hallway
             }), DispatcherPriority.Background);
         }
 
-        void WatchScreen(ChatMessage m)
+        void WatchScreen(ChatMessage m) { WatchScreen(m, false); }
+
+        void WatchScreen(ChatMessage m, bool control)
         {
             if (m == null || string.IsNullOrEmpty(m.ScreenId)) return;
             ScreenViewer v;
-            if (viewers.TryGetValue(m.ScreenId, out v)) { v.W.Activate(); return; }
+            if (viewers.TryGetValue(m.ScreenId, out v)) { v.W.Activate(); if (control) v.RequestControl(); return; }
             v = new ScreenViewer(svc, m);
+            if (control) v.RequestControl();
             viewers[m.ScreenId] = v;
             v.W.Closed += (s, e) => viewers.Remove(m.ScreenId);
             v.Start();
@@ -559,6 +601,15 @@ namespace Hallway
             keysDown.Clear();
         }
 
+        bool controlWanted;
+
+        /// Asks for control as soon as their picture arrives (before that they don't know we're watching).
+        public void RequestControl()
+        {
+            if (image.Source == null) controlWanted = true;
+            else if (!controlling && !asking) ToggleControl();
+        }
+
         void ToggleControl()
         {
             if (ended || watch == null) return;
@@ -717,6 +768,7 @@ namespace Hallway
                 image.Source = bmp;
                 if (!fit) { image.Width = bmp.PixelWidth; image.Height = bmp.PixelHeight; }
                 overlay.Visibility = Visibility.Collapsed;
+                if (controlWanted) { controlWanted = false; RequestControl(); }
             }), DispatcherPriority.Render);
         }
 

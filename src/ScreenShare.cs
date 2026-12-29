@@ -396,6 +396,7 @@ namespace Hallway
             m.ScreenLive = true;
             liveScreens[sid] = m;
             AddIncoming(c, m);
+            if (c.Kind == ConvKind.Person) RemoteShareArrived(p, m);
         }
 
         void OnScreenEnd(Peer p, Dictionary<string, object> f)
@@ -427,36 +428,44 @@ namespace Hallway
             return left > 0 ? (int)Math.Ceiling(left) : 0;
         }
 
-        public bool AskForScreen(Conversation c)
+        public bool AskForScreen(Conversation c) { return AskForScreen(c, false); }
+
+        /// control: ask to see and control it in one go (see AskForRemote).
+        bool AskForScreen(Conversation c, bool control)
         {
             if (c == null || c.Kind != ConvKind.Person || !c.IsOnline || ScreenAskWait(c) > 0) return false;
             screenAskSent[c.Id] = DateTime.UtcNow;
-            Send(c.Peer.Id, new Dictionary<string, object> { { "t", "screenask" } }, null);
-            AddSystem(c, "You asked to see " + c.Peer.Name + "'s screen");
+            var f = new Dictionary<string, object> { { "t", "screenask" } };
+            if (control) f["control"] = true; // versions before 1.10 ignore this and just ask to see the screen
+            Send(c.Peer.Id, f, null);
+            AddSystem(c, control ? "You asked to control " + c.Peer.Name + "'s computer" : "You asked to see " + c.Peer.Name + "'s screen");
             return true;
         }
 
-        void OnScreenAsk(Peer p)
+        void OnScreenAsk(Peer p, Dictionary<string, object> f)
         {
             var now = DateTime.UtcNow;
             DateTime last;
             if (screenAskReceived.TryGetValue(p.Id, out last) && (now - last).TotalSeconds < 30) return;
             screenAskReceived[p.Id] = now;
             var c = PersonConv(p);
+            bool control = Json.Bool(f, "control");
+            var wanted = control ? " asked to control your computer" : " asked to see your screen";
             string why = null;
-            if (ScreenCapture == null) why = "unsupported";
+            if (control && ScreenInput == null) why = "nocontrol";
+            else if (ScreenCapture == null) why = "unsupported";
             else if (!(Settings.ScreenRequests ?? true)) why = "off";
             else if (Settings.Status == "busy") why = "busy";
             if (why != null)
             {
                 Send(p.Id, new Dictionary<string, object> { { "t", "screendeny" }, { "why", why } }, null);
-                AddSystem(c, p.Name + " asked to see your screen" +
+                AddSystem(c, p.Name + wanted +
                              (why == "busy" ? " while you were Busy" : why == "off" ? " (screen requests are turned off in Settings)" : ""));
                 return;
             }
-            AddSystem(c, "🖥 " + p.Name + " asked to see your screen");
+            AddSystem(c, (control ? "🖱 " : "🖥 ") + p.Name + wanted);
             if (c != ActiveConversation || !AppActive) c.Unread++;
-            var h = ScreenAsked;
+            var h = control ? RemoteAsked : ScreenAsked;
             if (h != null) h(p);
         }
 
@@ -470,13 +479,15 @@ namespace Hallway
         void OnScreenDeny(Peer p, Dictionary<string, object> f)
         {
             var why = Json.Str(f, "why");
+            bool control = remoteWanted.Remove(p.Id);
             string text;
             switch (why)
             {
                 case "busy": text = p.Name + " is Busy and can't share their screen right now"; break;
                 case "off": text = p.Name + " isn't accepting screen requests"; break;
                 case "unsupported": text = p.Name + "'s computer can't share its screen"; break;
-                default: text = p.Name + " didn't share their screen"; break;
+                case "nocontrol": text = p.Name + "'s computer can't be controlled remotely (only Windows PCs can, for now)"; break;
+                default: text = p.Name + (control ? " didn't allow remote control" : " didn't share their screen"); break;
             }
             AddSystem(PersonConv(p), text);
         }

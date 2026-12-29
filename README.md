@@ -1,7 +1,7 @@
 # Pejvak Messenger: office chat for Windows, Mac and Linux
 
-A modern replacement for LAN Messenger. No server, no accounts and no internet needed. Everyone running
-Pejvak Messenger on the office network finds each other automatically, whether they're on Windows, a Mac or Linux.
+A modern replacement for LAN Messenger. No server, no accounts and no internet needed, not even
+for updates. Everyone running Pejvak Messenger on the office network finds each other automatically, whether they're on Windows, a Mac or Linux.
 
 **What it does**
 - People on the network show up within about a second, with status (Available / Away / Busy) and a status message
@@ -35,6 +35,8 @@ Pejvak Messenger on the office network finds each other automatically, whether t
 - **Folders:** drag a folder in, or 📎 → *Send a folder…*. It's zipped automatically and unpacked on arrival
 - **Auto-accept files** (Settings): incoming files are saved without clicking Accept, up to a size you choose
   (any size, 100 MB or 1 GB). Bigger files, and programs or scripts (.exe, .bat, .ps1…), still ask first
+- **New files stand out:** the file you received last has a coloured outline and a "New" label for 5 minutes, or until
+  the next file arrives
 - **Taskbar on new messages:** if the window is closed to the tray, a new message puts it back on the taskbar
   (minimised, without stealing focus) with the unread badge and a flashing button. Can be turned off in Settings
 - **Select several messages:** Ctrl+click (or right-click → *Select*), then Copy, Forward, Save or Delete them together
@@ -42,10 +44,10 @@ Pejvak Messenger on the office network finds each other automatically, whether t
   kept in `Pasted images` in the received-files folder). Copied files are sent too. Anything containing text, such as
   cells copied from Excel, still pastes as text
 - **Emoji:** the 🙂 button next to Send opens a picker with categories and your recently used ones. Typed text is never
-  turned into emoji, so `:)`, `;-)` and code arrive exactly as written. Emoji show in colour everywhere: on Windows
-  the app draws them from Windows' own emoji font (nothing extra is bundled). The message box itself still shows
-  them in one colour on Windows while typing
-- **Chat list order:** the chat with the most recent message is at the top; chats with no messages yet come after.
+  turned into emoji, so `:)`, `;-)` and code arrive exactly as written. Emoji show in colour everywhere, also while
+  you type: on Windows the app draws them from Windows' own emoji font (nothing extra is bundled)
+- **Chat list:** grouped into Pinned, Online, Away, Busy (DND), Groups and channels, and Offline. In each group the
+  chat with the most recent message is at the top; chats with no messages yet come after.
   Each chat shows the start of its last message ("You: …" for yours)
 - **Pin chats:** right-click a chat in the list (or ⋯ in the chat) → *Pin chat to the top*
 - **Block someone:** right-click their chat → *Block*. They can't message you one-to-one, send files, buzz you or ask
@@ -76,13 +78,35 @@ Pejvak Messenger on the office network finds each other automatically, whether t
   declined automatically while they're Busy. Windows PCs can be controlled (from Windows, Mac or Linux); Macs and
   Linux PCs can control others but can't be controlled yet. On a Mac, ⌘ works as Ctrl on the Windows PC.
   Windows doesn't allow any program to press Ctrl+Alt+Del or type into programs running as administrator
+- **One-step remote control** (version 1.10): the mouse button at the top of a one-to-one chat asks to see *and* control
+  their computer in one go. They get one question; if they allow it, their screen opens on yours already under control.
+  That yes covers that one time: after they take back control or stop sharing, they're asked again. The two-step way
+  above still works, and is what happens if the other person has an older version
+- **Persian or Western dates** (Settings → *Dates*): the solar calendar with Persian day and month names and digits, or
+  Western dates. PCs set to the Iran region start with Persian
 - Messages to someone who's offline are queued and delivered when they come back (kept for 7 days)
 - "Delivered" receipts, typing indicators, desktop notifications, unread badges, auto-away after 10 minutes idle
 - File transfer by drag-and-drop, paste or the 📎 button, with image previews. The receiver accepts or declines
 - Pejvak colours, light and dark theme, starts with Windows
 
-**Updating:** put the new `PejvakMessenger.exe` on every PC at the same time. An older copy can still chat, but it
-shows channel posts as normal one-to-one messages from the channel's creator.
+**Updating:** from version 1.10 the app updates itself over the office network, without the internet. The person who
+publishes a new version opens Settings → *Push to everyone…*, chooses the release and types the update password. Every
+computer that's on copies it within a couple of minutes and passes it on, so PCs that are switched on later get it from
+whoever has it. Only releases signed with the publisher's key are accepted, whoever they come from.
+- **Install right away** (ticked by default when pushing): Windows PCs show a one-minute countdown, then restart into the
+  new version. They wait for file transfers and screen sharing to finish, and unsent text is kept. This also happens on
+  PCs where automatic updates are switched off. Unticked, each PC installs it when it suits, as described next.
+- **Windows:** a card above the chat list offers *Restart to update*. If the app is closed to the tray (or minimised) and
+  nobody has touched the PC for 5 minutes, it installs by itself and comes back in the tray, unless a file transfer
+  or screen sharing is in the way. If the app is in a folder only administrators can change (such as
+  `C:\Program Files`), it can't install by itself: *Restart to update* asks for an administrator. For hands-free
+  updates put it in a folder the user can write to, e.g. `%LOCALAPPDATA%\Pejvak Messenger\`, and run
+  `allow-firewall.cmd` there.
+- **Mac and Linux:** the new version is copied and checked, then *Install…* shows the file and the last steps.
+- *What's new* lists the changes in Persian (from `CHANGELOG.fa.md`). Settings → *Updates* has *Check for updates* and
+  turns the automatic part off.
+- **Versions before 1.10** don't have this: replace `PejvakMessenger.exe` on those by hand once, with the one
+  `release.cmd` made. Different versions can chat with each other, but try to keep them close.
 
 **Moving from Hallway (the earlier name):** quit Hallway, copy `PejvakMessenger.exe` and `allow-firewall.cmd` into
 the same folder, delete the old `Hallway.exe`, and run `allow-firewall.cmd` as administrator again (the firewall
@@ -259,6 +283,18 @@ Double-click `build.cmd` (or run it from a terminal). It uses the C# compiler th
 produces `out\PejvakMessenger.exe` plus `out\EngineTest.exe`, an automated test of the messaging engine that runs
 several copies against each other.
 
+`release.cmd` prepares a release in `out\release`: the programs and `update.json` (version, checksums and the Persian
+changelog). To give it to the office, open Settings → *Push to everyone…* in Pejvak Messenger, choose that
+`update.json` and type the update password.
+
+The first run makes your signing key and asks you to choose that password. The key is kept in `update-key.enc`, which
+only opens with the password; its public half goes into `src\UpdateKey.cs`. The password is only used on your PC and
+never sent over the network. **Whoever has both the file and the password can put a program on every PC,** so use a long
+one (at least 16 characters, e.g. five random words) and keep it in a password manager: it can't be recovered, and
+without it every PC would need replacing by hand once. Git ignores the key file,
+so back it up yourself. A program built with plain `build.cmd` before that first run has
+no key, so it takes no updates: install the one from `out\release`.
+
 ```
 src\     C# code: networking (Net.cs), app logic (ChatService.cs, ScreenShare.cs), window (MainWindow.cs), etc.
 ui\      Window layouts (XAML), embedded into the .exe
@@ -266,7 +302,8 @@ mac\     The Mac and Linux app (Avalonia): same engine files from src\, its own 
          package-mac.cmd and package-linux.cmd build the installers into out\mac and out\linux
 assets\  Icons (Windows .ico, Mac .icns, Linux PNGs: regenerate all with make-icon.ps1) and Windows manifest
 tests\   Engine test
+tools\   MakeUpdate.cs: makes the signing key and writes update.json
 ```
 
-The engine files in `src\` (Util, Net, Models, Storage, ChatService, ScreenShare) are shared by both apps, so keep
+The engine files in `src\` (those listed in `mac\PejvakMessenger.csproj`) are shared by both apps, so keep
 them compatible with C# 5, the language version of the compiler built into Windows.

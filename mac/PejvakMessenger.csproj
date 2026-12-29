@@ -14,7 +14,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
-    <Version>1.9.0</Version>
+    <Version>1.10.0</Version>
     <Product>Pejvak Messenger</Product>
     <Company>Pejvak</Company>
     <Copyright>Copyright © 2026 Pejvak</Copyright>
@@ -39,6 +39,11 @@
     <Compile Include="..\src\Contacts.cs" Link="Engine\Contacts.cs" />
     <Compile Include="..\src\RemoteControl.cs" Link="Engine\RemoteControl.cs" />
     <Compile Include="..\src\Social.cs" Link="Engine\Social.cs" />
+    <Compile Include="..\src\Dates.cs" Link="Engine\Dates.cs" />
+    <Compile Include="..\src\Updater.cs" Link="Engine\Updater.cs" />
+    <Compile Include="..\src\UpdateKey.cs" Link="Engine\UpdateKey.cs" />
+    <!-- WithCulture: the .fa isn't a language to build a satellite assembly for. -->
+    <EmbeddedResource Include="..\CHANGELOG.fa.md" LogicalName="changelog" WithCulture="false" />
     <EmbeddedResource Include="..\assets\logo.svg" LogicalName="logo.svg" />
     <EmbeddedResource Include="..\assets\logo-512.png" LogicalName="logo-512.png" />
   </ItemGroup>
