@@ -462,6 +462,8 @@ namespace Hallway
             body.Children.Add(autoGifs);
             body.Children.Add(playGifs);
 
+            var saveLinks = LinkUi.AddSettings(body, svc);
+
             // Screen sharing
             body.Children.Add(UI.Label("Screen sharing"));
             body.Children.Add(UI.Hint("Nothing is shared until you click Share my screen in a chat, and you can stop at any time. A bar at the top of the shared screen shows who's watching." +
@@ -539,6 +541,8 @@ namespace Hallway
                 if (bad.Count > 0)
                     return d.Fail("These aren't valid addresses or ranges: " + string.Join(", ", bad) +
                                   ". Use an IP (192.168.2.15) or a range (192.168.2.0/24 or 192.168.2.10-80), at most 1024 addresses each.");
+                var links = saveLinks();
+                if (links != null) return d.Fail(links);
                 return true;
             };
             d.W.Opened += (s, e) => { name.Focus(); fontList.ScrollIntoView(fontList.SelectedItem); };

@@ -385,6 +385,116 @@ static class Program
         return path;
     }
 
+    /// A pretend Jira and website on this computer.
+    static void TestCards(Node a, Node b, Conversation aToB, Conversation bobConv)
+    {
+        string site, key;
+        Check(LinkLookup.JiraJob("http://192.168.1.5:8000/browse/ABC-268?orderby=created+DESC%2C+priority+DESC", out site, out key) && site == "http://192.168.1.5:8000" && key == "ABC-268"
+              && LinkLookup.JiraJob("https://x.ir/jira/browse/a1-2", out site, out key) && site == "https://x.ir/jira" && key == "A1-2"
+              && !LinkLookup.JiraJob("http://x.ir/browse/ABC", out site, out key) && !LinkLookup.JiraJob("http://user@evil.ir/browse/ABC-1", out site, out key), "Links to Jira jobs are recognised");
+        Check(LinkLookup.CleanSite(" 192.168.1.5:8000/ ") == "http://192.168.1.5:8000" && LinkLookup.CleanSite("http://j:8000/browse/ABC-1?x") == "http://j:8000"
+              && LinkLookup.CleanSite("https://x.ir/jira/secure/Dashboard.jspa") == "https://x.ir/jira" && LinkLookup.CleanSite("ftp://x") == null && LinkLookup.CleanSite("") == null, "A typed Jira address is tidied up");
+        Check(new[] { "http://10.1.2.3/", "http://192.168.1.9/", "http://172.20.0.1/", "http://localhost/", "http://jira/", "http://[::1]/", "http://169.254.1.1/" }.All(u => LinkLookup.IsLocal(new Uri(u)))
+              && !new[] { "http://8.8.8.8/", "http://172.32.0.1/", "https://pejvakshop.ir/" }.Any(u => LinkLookup.IsLocal(new Uri(u))), "Office addresses are told apart from outside ones");
+
+        Uri pic;
+        var pg = LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), "<head><title>No</title><META content='Tom &amp; Jerry &#1587;' property=\"og:title\"><meta name=description content=\"Two\n lines\"><meta property=og:image content=/p.jpg></head>", out pic);
+        Check(pg.Title == "Tom & Jerry س" && pg.Desc == "Two lines" && pic.AbsoluteUri == "http://x.ir/p.jpg" && pg.Host == "x.ir", "Titles, descriptions and pictures are read from a page");
+        Check(LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), "<title> Plain\n page </title>", out pic).Title == "Plain page" && LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/login?to=a"), "<title>Log in</title>", out pic) == null
+              && LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), "<p>nothing", out pic) == null, "Pages without a preview use their title; sign-in pages give none");
+        LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), "<title>a</title><meta property='og:image' content='http://192.168.1.1/reboot'>", out pic);
+        Check(pic == null, "A page outside can't make this PC open an address inside the office");
+        var watch = Stopwatch.StartNew();
+        LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), string.Concat(Enumerable.Repeat("<meta a=' <meta b=\" ", 50000).ToArray()), out pic);
+        foreach (var bad in new[] { "<meta ", "<meta content=", "<title ", "a", "<meta " + new string('a', 5000) + ">", "<meta " + new string(' ', 5000) + ">" })
+            LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), string.Concat(Enumerable.Repeat(bad, 1000000 / bad.Length).ToArray()), out pic);
+        Check(LinkLookup.ReadPage("http://x.ir/a", new Uri("http://x.ir/a"), "<meta property='og:title' content='a > b'>", out pic).Title == "a > b", "A > inside a title is fine");
+        Check(watch.ElapsedMilliseconds < 3000, "A page made to be slow isn't (" + watch.ElapsedMilliseconds + " ms)");
+
+        var jpeg = new byte[4000];
+        new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 74, 70, 73, 70 }.CopyTo(jpeg, 0);
+        var web = new System.Net.HttpListener();
+        int port = 47990;
+        for (; ; port++) try { web = new System.Net.HttpListener(); web.Prefixes.Add("http://localhost:" + port + "/"); web.Start(); break; } catch (System.Net.HttpListenerException) { if (port > 48010) throw; }
+        var home = "http://localhost:" + port;
+        var tokens = new List<string>();
+        int pageHits = 0;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var ctx = web.GetContext();
+                    var path = ctx.Request.Url.AbsolutePath;
+                    var auth = ctx.Request.Headers["Authorization"];
+                    if (auth != null) lock (tokens) tokens.Add(path + " " + auth);
+                    byte[] body = new byte[0];
+                    if (path.StartsWith("/rest/"))
+                    {
+                        ctx.Response.ContentType = "application/json;charset=UTF-8";
+                        if (auth != "Bearer good") ctx.Response.StatusCode = 401;
+                        else if (path.EndsWith("/myself")) body = System.Text.Encoding.UTF8.GetBytes("{\"displayName\":\"مریم\"}");
+                        else if (path.EndsWith("/ABC-268")) body = System.Text.Encoding.UTF8.GetBytes("{\"key\":\"ABC-268\",\"fields\":{\"summary\":\"اصلاح قیمت\",\"project\":{\"name\":\"Pejvak Shop\"},\"status\":{\"name\":\"In Progress\"},\"assignee\":null}}");
+                        else if (path.EndsWith("/ABC-9")) { ctx.Response.StatusCode = 302; ctx.Response.RedirectLocation = home + "/steal"; }
+                        else ctx.Response.StatusCode = 404;
+                    }
+                    else if (path == "/moved") { ctx.Response.StatusCode = 302; ctx.Response.RedirectLocation = "/page"; }
+                    else if (path == "/page") { pageHits++; ctx.Response.ContentType = "text/html"; body = System.Text.Encoding.UTF8.GetBytes("<html><head><meta charset=utf-8><meta property='og:title' content='خانهٔ تازه'><meta property='og:image' content='/pic.jpg'></head>"); }
+                    else if (path == "/pic.jpg") { ctx.Response.ContentType = "image/jpeg"; body = jpeg; }
+                    else ctx.Response.StatusCode = 404;
+                    ctx.Response.OutputStream.Write(body, 0, body.Length);
+                    ctx.Response.Close();
+                }
+            }
+            catch (Exception) { } // stopped
+        });
+        foreach (var n in new[] { a, b }) n.Do(() => { n.Svc.MakePreviewPicture = x => x; n.Svc.ProtectSecret = s => "#" + s; n.Svc.UnprotectSecret = s => s.Substring(1); });
+        Func<Node, Conversation, string, ChatMessage> last = (n, c, text) => n.Run(() => c.Messages.LastOrDefault(m => m.Text == text && m.HasCard));
+        Func<string, ChatMessage> sent = text => { a.Do(() => a.Svc.SendText(aToB, text)); ChatMessage got = null; WaitUntil(() => (got = last(b, bobConv, text)) != null && last(a, aToB, text) != null, 9000); return got; };
+
+        string err;
+        Check(LinkLookup.CheckJira(home, "good", out err) == "مریم" && LinkLookup.CheckJira(home, "bad", out err) == null && err.Contains("token") && LinkLookup.CheckJira("http://localhost:1", "good", out err) == null && err.Contains("reach"), "The Check button says who you are, or what's wrong");
+
+        lock (tokens) tokens.Clear();
+        var job = home + "/browse/ABC-268?orderby=x";
+        var got1 = sent(job);
+        Check(got1 != null && b.Run(() => got1.Card.Jira && got1.Card.Key == "ABC-268" && !got1.Card.HasDetails && !got1.ShowText) && tokens.Count == 0, "Without a token, a job link becomes a card with its number");
+        Check(a.Run(() => a.Svc.Settings.JiraUrl) == home && b.Run(() => b.Svc.Settings.JiraUrl) == null, "The Jira address is remembered from a link you send, never from one you get");
+        a.Do(() => a.Svc.SetJira(home, "good"));
+        Check(a.Run(() => a.Svc.Settings.JiraToken) == "#good" && !File.ReadAllText(Path.Combine(a.Dir, "settings.json")).Contains("\"good\""), "The token is only stored encrypted");
+        var got2 = sent("ببین " + job);
+        Check(got2 != null && b.Run(() => got2.Card.Title == "اصلاح قیمت" && got2.Card.Heading.StartsWith("ABC-268") && got2.Card.Project == "Pejvak Shop" && got2.Card.Status == "In Progress" && !got2.Card.HasAssignee && got2.ShowText),
+              "With a token, Bob sees the title, number, project and status, with no Jira set up");
+        sent(home + "/browse/ABC-9");
+        Check(tokens.All(t => t.StartsWith("/rest/")), "The token never follows a redirect");
+
+        var got3 = sent(home + "/moved");
+        Check(got3 != null && b.Run(() => got3.Card.Title == "خانهٔ تازه" && got3.Card.Host == "localhost" && got3.Card.HasImage) && File.ReadAllBytes(b.Run(() => got3.Card.ImagePath)).SequenceEqual(jpeg) && pageHits == 1,
+              "Other links get the page's title and picture; only the sender's PC opened the page");
+        Check(tokens.All(t => t.StartsWith("/rest/")), "…and the token isn't sent to it");
+        a.Do(() => a.Svc.EditMessage(aToB, aToB.Messages.Last(m => m.HasCard), "never mind"));
+        Check(WaitUntil(() => b.Run(() => got3.Text == "never mind" && !got3.HasCard && got3.ShowText), 4000), "Editing the link away removes the card");
+        a.Do(() => a.Svc.Forward(aToB.Messages.First(m => m.HasCard && m.Card.HasDetails), new List<Conversation> { aToB }));
+        Check(WaitUntil(() => b.Run(() => bobConv.Messages.Last().Forwarded != null && bobConv.Messages.Last().HasCard && bobConv.Messages.Last().Card.HasDetails), 4000), "A forwarded link keeps its card");
+        Check(new Store(b.Dir).ReadHistory(bobConv.Id).Select(ChatMessage.FromDict).Any(m => m.HasCard && m.Card.HasDetails && m.Card.Project == "Pejvak Shop"), "Cards are kept in the history");
+        a.Do(() => { a.Svc.SetJira(home, ""); });
+        b.Do(() => b.Svc.SetJira(home, "good"));
+        a.Do(() => a.Svc.SendText(aToB, job + "&own"));
+        Check(WaitUntil(() => { var m = last(b, bobConv, job + "&own"); return m != null && b.Run(() => m.Card.HasDetails); }, 9000), "When the sender has no token, Bob's app uses his own");
+        int refused = 0;
+        a.Do(() => { a.Svc.JiraTokenRefused += () => refused++; a.Svc.SetJira(home, "expired"); });
+        sent(job + "&3"); sent(job + "&4");
+        Check(refused == 1, "A token that stopped working is reported once");
+        a.Do(() => a.Svc.SetJira("http://localhost:1", null));
+        Check(a.Run(() => !a.Svc.HasJiraToken), "Changing the address drops the old token");
+        a.Do(() => { a.Svc.SetJira(null, ""); a.Svc.Settings.LinkPreviews = false; a.Svc.SendText(aToB, home + "/page"); });
+        Thread.Sleep(700);
+        Check(pageHits == 1 && a.Run(() => !aToB.Messages.Last().HasCard), "With previews off, nothing is looked up");
+        b.Do(() => b.Svc.SetJira(null, ""));
+        web.Stop();
+    }
+
     static void TestGifs(string root)
     {
         foreach (var lace in new[] { false, true })
@@ -842,6 +952,8 @@ static class Program
               && marked("https://a.ir https://b.ir") == "[https://a.ir] [https://b.ir]", "Links are found without the punctuation after them");
         Check(!Util.HasLink("no link, file.txt, javascript:alert(1) or file://server/x") && !Util.HasLink(null) && marked("www.") == "www.", "Other text isn't turned into links");
 
+        Console.WriteLine("Link cards");
+        TestCards(a, b, aToB, bobConv);
         Console.WriteLine("GIFs");
         TestGifs(root);
         var gifData = Gif.Make(40, 30, 6, false);
@@ -1074,7 +1186,7 @@ static class Program
         Check(!a.Run(() => a.Svc.NetworkBlocked), "\"Connection refused\" isn't mistaken for a blocked local network");
 
         Console.WriteLine("History");
-        var hist = b2.Run(() => b2.Svc.Conversations.First(x => x.Id == aId).Messages.Select(m => m.Kind + ":" + (m.Text ?? m.FileName) + ":" + (m.FileState ?? "")).ToList());
+        var hist = b2.Run(() => new[] { b2.Svc.Conversations.First(x => x.Id == aId) }.SelectMany(x => x.Older.Concat(x.Messages)).Select(m => m.Kind + ":" + (m.Text ?? m.FileName) + ":" + (m.FileState ?? "")).ToList());
         Check(hist.Contains("text:Hi Bob! 👋 Lunch at 12?:"), "Earlier messages are still there after restart");
         Check(hist.Contains("file:big file.bin:done"), "Completed file keeps its state");
         Check(b2.Run(() => { var cv = b2.Svc.FindConversation(aId); return cv != null && cv.LastActivity > DateTime.Now.AddMinutes(-10) && cv.LastActivity <= DateTime.Now.AddSeconds(5); }),

@@ -744,6 +744,7 @@ namespace Hallway
                 case "controlstop": OnControlStop(p, f); break;
                 case "react": OnReact(p, f); break;
                 case "edit": OnEdit(p, f); break;
+                case "card": OnCard(p, f); break;
                 case "ack": OnAck(p, f); break;
                 case "screen": OnScreen(p, f); break;
                 case "screenend": OnScreenEnd(p, f); break;
@@ -790,6 +791,7 @@ namespace Hallway
                            ((mentions != null && mentions.Cast<object>().Any(o => (o as string) == MyId)) || NameMentioned(text));
             m.MustRead = Json.Bool(f, "must") && c.Kind != ConvKind.Person;
             AddIncoming(c, m);
+            CardArrived(p, c, m);
             if (m.MustRead) { var h = MustReadArrived; if (h != null) h(c, m); }
         }
 
@@ -1047,7 +1049,7 @@ namespace Hallway
             {
                 if (m.Kind == "text" && t.CanPost)
                 {
-                    SendText(t, m.Text, null, null, origin);
+                    SendText(t, m.Text, null, null, origin, false, m.Card);
                     sent++;
                 }
                 else if (m.Kind == "file" && m.CanOpen && t.CanSendFiles && (t.Kind == ConvKind.Saved || t.IsOnline))
@@ -1094,6 +1096,7 @@ namespace Hallway
                 if (m.Kind == "file" && (m.FileState == "offered" || m.FileState == "waiting" || m.FileState == "accepted" || m.FileState == "transferring" || m.FileState == "preparing"))
                     m.FileState = "expired";
                 m.ConvId = c.Id;
+                WithPicture(m.RawCard);
                 m.ShowSender = ShowSenderFor(c, m);
                 all.Add(m);
             }
@@ -1213,7 +1216,7 @@ namespace Hallway
             var copy = new ChatMessage
             {
                 Id = Util.NewId(), ConvId = Saved.Id, Kind = m.Kind, FromId = m.FromId, FromName = m.FromName,
-                Text = m.Text, Time = DateTime.Now, Mine = true, Origin = origin
+                Text = m.Text, Time = DateTime.Now, Mine = true, Origin = origin, RawCard = m.Card
             };
             if (m.Kind == "file")
             {
@@ -1255,7 +1258,7 @@ namespace Hallway
         public void SendText(Conversation c, string text) { SendText(c, text, null, null, null); }
 
         /// Sends a message, optionally as a reply, with @mentioned person ids, or as a forward.
-        public ChatMessage SendText(Conversation c, string text, ChatMessage replyTo, List<string> mentions, string forwardedFrom, bool mustRead = false)
+        public ChatMessage SendText(Conversation c, string text, ChatMessage replyTo, List<string> mentions, string forwardedFrom, bool mustRead = false, LinkCard card = null)
         {
             text = (text ?? "").Trim();
             if (c == null || text.Length == 0 || !c.CanPost) return null;
@@ -1274,7 +1277,7 @@ namespace Hallway
             }
             if (mustRead && CanSendMustRead(c)) { m.MustRead = true; SetAudience(c, m); }
             AddMessage(c, m);
-            if (c.Kind == ConvKind.Saved) return m;
+            if (c.Kind == ConvKind.Saved) { if (card != null) ShareCard(c, m, card); else LookUpCard(c, m); return m; }
             var frame = new Dictionary<string, object> { { "t", "msg" }, { "id", m.Id }, { "text", text }, { "ts", Util.UnixMs(DateTime.UtcNow) } };
             if (m.HasReply) frame["reply"] = new Dictionary<string, object> { { "id", m.ReplyId }, { "name", m.ReplyName }, { "text", m.ReplyText } };
             if (mentions != null && mentions.Count > 0) frame["mentions"] = mentions.Distinct().ToList();
@@ -1282,6 +1285,7 @@ namespace Hallway
             if (m.HasForward) frame["fwd"] = forwardedFrom;
             Decorate(c, frame);
             Deliver(c, m, frame);
+            if (card != null) ShareCard(c, m, card); else LookUpCard(c, m);
             return m;
         }
 

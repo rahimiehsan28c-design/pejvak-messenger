@@ -126,6 +126,22 @@ namespace Hallway
             svc.DemoAdd(saved, new ChatMessage { Id = Util.NewId(), Kind = "text", Mine = true, Text = "Wifi password for guests: ask Reception", Time = yesterday.AddHours(1), FromId = svc.MyId });
 
             if (!Platform.IsMac) svc.ScreenCapture = new DemoCapture();
+            if (view == "cards")
+            {
+                foreach (var x in m.Messages.ToList()) m.Messages.Remove(x);
+                Func<ChatMessage, string, string, string, string, string, string, ChatMessage> with = (msg, title, desc, project, status, who, pic) =>
+                {
+                    var url = Util.FindLinks(msg.Text)[0];
+                    msg.RawCard = LinkCard.FromDict(new System.Collections.Generic.Dictionary<string, object> { { "url", url }, { "jira", project != null }, { "title", title }, { "desc", desc }, { "project", project ?? "" }, { "status", status }, { "who", who } });
+                    msg.RawCard.ImagePath = pic;
+                    return msg;
+                };
+                svc.DemoAdd(m, with(Msg(maryam, "https://pejvakshop.ir/blog/new-office", now.AddMinutes(-10)), "Our new office is open", "Three floors, a real kitchen and enough meeting rooms for everyone. Come and see it on Saturday.", null, "", "", DemoImage(dir, "office.png", 640, "#F58220", "#FFB500", false)));
+                svc.DemoAdd(m, with(Msg(maryam, "http://jira.office:8080/browse/SHOP-268?orderby=created", now.AddMinutes(-9)), "اصلاح نمایش قیمت در صفحه محصول", "", "فروشگاه پژواک", "In Progress", "مریم احمدی", null));
+                svc.DemoAdd(m, with(Mine(svc, "This one next: http://jira.office:8080/browse/SHOP-271", now.AddMinutes(-8)), "Checkout button does nothing when the cart has more than one hundred items", "", "Pejvak Shop", "To Do", "", null));
+                svc.DemoAdd(m, with(Msg(maryam, "http://jira.office:8080/browse/SHOP-280", now.AddMinutes(-7)), "", "", "", "", "", null));
+            }
+
             if (view.StartsWith("gif"))
             {
                 var gifs = Directory.GetFiles(Environment.GetEnvironmentVariable("PEJVAK_DEMO_GIFS"), "*.gif");
@@ -157,6 +173,7 @@ namespace Hallway
             Conversation open;
             switch (screenView ? "reply" : view)
             {
+                case "cards":
                 case "gif":
                 case "gifs":
                 case "persian": open = m; break;

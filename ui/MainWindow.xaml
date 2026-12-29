@@ -58,6 +58,8 @@
                            Visibility="{Binding IsDeleted, Converter={StaticResource B2V}}"/>
                 <!-- Messages with emoji: created only for those (see the IsRich trigger), drawn in colour; also messages with links -->
                 <ContentControl x:Name="emojiHost" Focusable="False" IsTabStop="False" Foreground="{DynamicResource Text}"/>
+                <!-- The link in the message, as a card (see the HasCard trigger) -->
+                <ContentControl x:Name="cardHost" Focusable="False" IsTabStop="False"/>
                 <!-- GIFs: created only for those (see the ShowGif trigger) -->
                 <ContentControl x:Name="gifHost" Focusable="False" IsTabStop="False"/>
                 <Grid MinWidth="290" Visibility="{Binding ShowFileCard, Converter={StaticResource B2V}}">
@@ -202,6 +204,46 @@
         <DataTrigger Binding="{Binding IsRtl}" Value="True">
           <Setter TargetName="body" Property="FlowDirection" Value="RightToLeft"/>
           <Setter TargetName="emojiHost" Property="FlowDirection" Value="RightToLeft"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding HasCard}" Value="True">
+          <Setter TargetName="cardHost" Property="Content" Value="{Binding}"/>
+          <Setter TargetName="cardHost" Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                <Button Tag="card" Style="{StaticResource QuoteButton}" HorizontalAlignment="Left" Margin="0,3,0,3" ToolTip="{Binding Card.Address}"
+                        AutomationProperties.Name="{Binding Card.TitleText}">
+                  <Border Width="340" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Card}">
+                    <StackPanel>
+                      <Border Background="{DynamicResource Hover}" CornerRadius="9,9,0,0" MaxHeight="190" ClipToBounds="True" Visibility="{Binding Card.HasImage, Converter={StaticResource B2V}}">
+                        <Image local:AsyncThumb.Path="{Binding Card.ImagePath}" MaxWidth="338" MaxHeight="1000" Stretch="Uniform" VerticalAlignment="Top"/>
+                      </Border>
+                      <StackPanel Margin="13,10,13,12">
+                        <TextBlock Text="{Binding Card.Heading}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="cardTitle" Text="{Binding Card.TitleText}" FontWeight="SemiBold" Foreground="{DynamicResource Text}" TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" MaxHeight="66" Margin="0,3,0,0"/>
+                        <TextBlock x:Name="cardDesc" Text="{Binding Card.Desc}" FontSize="12.5" Foreground="{DynamicResource SubText}" TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" MaxHeight="44" Margin="0,3,0,0" Visibility="{Binding Card.HasDesc, Converter={StaticResource B2V}}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0" Visibility="{Binding Card.HasStatus, Converter={StaticResource B2V}}">
+                          <Border Background="{DynamicResource AccentSoft}" CornerRadius="4" Padding="7,1,7,2">
+                            <TextBlock Text="{Binding Card.Status}" FontSize="12" Foreground="{DynamicResource Text}"/>
+                          </Border>
+                          <TextBlock Text="{Binding Card.Assignee}" FontSize="12" Foreground="{DynamicResource SubText}" Margin="8,0,0,0" MaxWidth="190"
+                                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="{Binding Card.HasAssignee, Converter={StaticResource B2V}}"/>
+                        </StackPanel>
+                        <Border Background="{DynamicResource Hover}" CornerRadius="7" Padding="12,6" Margin="0,10,0,0">
+                          <TextBlock Text="{Binding Card.ButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Text}" HorizontalAlignment="Center"/>
+                        </Border>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </Button>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Card.TitleRtl}" Value="True"><Setter TargetName="cardTitle" Property="FlowDirection" Value="RightToLeft"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Card.DescRtl}" Value="True"><Setter TargetName="cardDesc" Property="FlowDirection" Value="RightToLeft"/></DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </Setter.Value>
+          </Setter>
         </DataTrigger>
         <DataTrigger Binding="{Binding ShowGif}" Value="True">
           <Setter TargetName="gifHost" Property="Content" Value="{Binding}"/>

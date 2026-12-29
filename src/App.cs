@@ -24,8 +24,8 @@ using WF = System.Windows.Forms;
 [assembly: AssemblyCopyright("Copyright © 2026 Pejvak")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyDescription("Pejvak Messenger, office chat for the local network")]
-[assembly: AssemblyVersion("1.11.0.0")]
-[assembly: AssemblyFileVersion("1.11.0.0")]
+[assembly: AssemblyVersion("1.12.0.0")]
+[assembly: AssemblyFileVersion("1.12.0.0")]
 
 namespace Hallway
 {
@@ -926,6 +926,22 @@ namespace Hallway
             savedPlan.Origin = "You · Priya Raman";
             svc.DemoAdd(saved, savedPlan);
 
+            if (viewName == "cards")
+            {
+                foreach (var x in m.Messages.ToList()) m.Messages.Remove(x);
+                Func<ChatMessage, string, string, string, string, string, string, ChatMessage> with = (msg, title, desc, project, status, who, pic) =>
+                {
+                    var url = Util.FindLinks(msg.Text)[0];
+                    msg.RawCard = LinkCard.FromDict(new Dictionary<string, object> { { "url", url }, { "jira", project != null }, { "title", title }, { "desc", desc }, { "project", project ?? "" }, { "status", status }, { "who", who } });
+                    msg.RawCard.ImagePath = pic;
+                    return msg;
+                };
+                svc.DemoAdd(m, with(Msg(maryam, "https://pejvakshop.ir/blog/new-office", now.AddMinutes(-10)), "Our new office is open", "Three floors, a real kitchen and enough meeting rooms for everyone. Come and see it on Saturday.", null, "", "", img("office.png", "#F58220,#FFB500")));
+                svc.DemoAdd(m, with(Msg(maryam, "http://jira.office:8080/browse/SHOP-268?orderby=created", now.AddMinutes(-9)), "اصلاح نمایش قیمت در صفحه محصول", "", "فروشگاه پژواک", "In Progress", "مریم احمدی", null));
+                svc.DemoAdd(m, with(Mine(svc, "This one next: http://jira.office:8080/browse/SHOP-271", now.AddMinutes(-8), "delivered"), "Checkout button does nothing when the cart has more than one hundred items", "", "Pejvak Shop", "To Do", "", null));
+                svc.DemoAdd(m, with(Msg(maryam, "http://jira.office:8080/browse/SHOP-280", now.AddMinutes(-7)), "", "", "", "", "", null));
+            }
+
             if (viewName.StartsWith("gif"))
             {
                 var gifs = Directory.GetFiles(Environment.GetEnvironmentVariable("PEJVAK_DEMO_GIFS"), "*.gif");
@@ -957,6 +973,7 @@ namespace Hallway
                 case "viewer":
                 case "picker":
                 case "sharebar": open = mc; mc.Unread = 0; break;
+                case "cards":
                 case "gif":
                 case "gifs":
                 case "persian": open = m; break;
@@ -1055,7 +1072,7 @@ namespace Hallway
                     else if (viewName == "menu") RenderMenu(MainWindow.DemoMessageMenu(), w, outPath);
                     else if (viewName == "picker") { Dialogs.RenderTo = outPath; ScreenPicker.Pick(w, svc, svc.Screens(), mc); }
                     else if (viewName == "gifs") RenderAfter(app, mw.DemoGifCard(), w, outPath);
-                    else if (viewName == "gif") { PumpFor(1500); Render(w, outPath); }
+                    else if (viewName == "gif" || viewName == "cards") { PumpFor(1500); Render(w, outPath); }
                     else if (viewName == "emoji") RenderElement(mw.DemoEmojiCard(), w, outPath);
                     else if (viewName == "emoji-people") RenderElement(mw.DemoEmojiCard(1), w, outPath);
                     else if (viewName == "viewer") ScreenViewer.Demo(svc, liveScreen, outPath);

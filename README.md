@@ -64,7 +64,13 @@ for updates. Everyone running Pejvak Messenger on the office network finds each 
   it. They play in the chat, only while in view and while Pejvak is the active window. Right-click one someone sent →
   *Save to my GIFs*. GIFs up to 10 MB arrive without asking; bigger ones are ordinary files. Both that and automatic
   playing can be turned off in Settings. Everything stays on the office network; there's no online GIF search
-- **Links** in messages open in the browser with a click
+- **Links** in messages open in the browser with a click, and get a card with the page's title, description and picture.
+  Only the sender's computer contacts the site; the card travels with the message. Turn it off under **Settings → Links and Jira**
+- **Jira cards:** a link to a job (`…/browse/ABC-123`) shows its title, number, project, status and assignee, as they were
+  when it was sent, with an **Open in Jira** button. Each sender pastes their own personal access token (Jira Server/Data Center
+  8.14 or later) in Settings once; without one the card shows only the number. Everyone in the chat sees the card, even
+  people who can't open that job in Jira. The token goes only to the Jira address you set. It's stored encrypted: by Windows
+  for your account, or on Mac and Linux with a key file only your user can read
 - **Must-read announcements:** in a group, channel or Everyone, click the megaphone next to the emoji button before
   sending. Everyone gets a pop-up with **Got it**; you see "Read by 3 of 8" under the message (hover for who has
   and who hasn't)

@@ -156,6 +156,7 @@ namespace Hallway
             InitScreenShare();
             InitUpdates();
             InitGifs();
+            InitLinks();
             EmojiText.OpenLink = OpenLink;
             InitEmoji();
             InitSocial();
@@ -1268,6 +1269,7 @@ namespace Hallway
             switch (b.Tag as string)
             {
                 case "copy": CopyMessage(m); break;
+                case "card": if (m.Card != null) OpenLink(m.Card.Url); break;
                 case "gotoreply": GoToMessage(m.ReplyId); break;
                 case "accept": svc.AcceptFile(m); break;
                 case "decline": svc.DeclineFile(m); break;

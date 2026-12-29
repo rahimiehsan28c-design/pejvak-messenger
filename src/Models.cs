@@ -351,7 +351,16 @@ namespace Hallway
         public string FromId { get; set; }
         public string FromName { get; set; }
         string text;
-        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsRich", "IsPlainText", "SystemText"); } }
+        public string Text { get { return text; } set { if (Set(ref text, value)) Raise("IsRtl", "HasEmoji", "IsRich", "IsPlainText", "SystemText", "Card", "HasCard", "ShowText"); } }
+        LinkCard card;
+        /// The preview of the message's link, as looked up; Card is what's shown.
+        public LinkCard RawCard { get { return card; } set { card = value; Raise("Card", "HasCard", "IsRich", "IsPlainText", "ShowText"); } }
+        public LinkCard Card { get { return HasCard ? card : null; } }
+        /// (After an edit the old card doesn't belong to the message any more.)
+        public bool HasCard { get { return card != null && LinkCard.Enabled && Kind == "text" && Util.FindLinks(text).FirstOrDefault() == card.Url; } }
+        /// Nothing but the link: the card says it all.
+        bool CardOnly { get { return HasCard && text.Trim() == card.Url; } }
+        public bool ShowText { get { return Kind == "text" && !CardOnly; } }
         public DateTime Time { get; set; }
         public bool Mine { get; set; }
         public bool ShowSender { get; set; }
@@ -564,8 +573,8 @@ namespace Hallway
         /// Text messages with emoji in them (the Windows app draws those in colour).
         public bool HasEmoji { get { return Kind == "text" && Emoji.Contains(Text); } }
         /// Needs more than a plain text box: emoji in colour, or links to click.
-        public bool IsRich { get { return Kind == "text" && (Emoji.Contains(Text) || Util.HasLink(Text)); } }
-        public bool IsPlainText { get { return Kind == "text" && !IsRich; } }
+        public bool IsRich { get { return ShowText && (Emoji.Contains(Text) || Util.HasLink(Text)); } }
+        public bool IsPlainText { get { return ShowText && !IsRich; } }
         public bool IsBubble { get { return Kind != "system"; } }
         public bool AccentBubble { get { return Mine && Kind == "text"; } }
         public bool IsRtl { get { return Util.IsRtl(Text); } }
@@ -678,6 +687,7 @@ namespace Hallway
             if (AudienceIds.Count > 0) { d["audIds"] = AudienceIds.ToList(); d["audNames"] = AudienceNames.ToList(); }
             if (reactions.Count > 0) d["react"] = reactions.Select(r => (object)r.ToList()).ToList();
             if (IsFolder) d["folder"] = true;
+            if (card != null) d["card"] = card.ToDict();
             if (SeenSent) d["ss"] = true;
             if (seenIds.Count > 0) { d["seenIds"] = seenIds.ToList(); d["seenNames"] = seenNames.ToList(); }
             if (Kind == "screen") { d["sid"] = ScreenId ?? ""; d["info"] = ScreenInfo ?? ""; }
@@ -731,6 +741,7 @@ namespace Hallway
                 IsFolder = Json.Bool(d, "folder"),
                 SeenSent = Json.Bool(d, "ss"),
             };
+            m.card = LinkCard.FromDict(Json.Obj(d, "card"));
             var reply = Json.Obj(d, "reply");
             if (reply != null)
             {

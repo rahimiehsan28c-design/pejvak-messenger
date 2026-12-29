@@ -102,7 +102,7 @@ namespace Hallway
                           Json.Str(f, "gid") != null || Json.Str(f, "cid") != null;
             switch (t)
             {
-                case "msg": case "typing": case "screen": case "unsend": case "pin": return !shared;
+                case "msg": case "typing": case "screen": case "unsend": case "pin": case "card": return !shared;
                 case "fileoffer": case "buzz": case "screenask": case "controlask": return true;
                 default: return false;
             }

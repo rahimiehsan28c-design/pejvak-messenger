@@ -264,6 +264,7 @@ namespace Hallway
             InitUpdates();
             InitEmoji();
             InitGifs();
+            InitLinks();
             BigEmoji.OpenLink = OpenLink;
             InitSocial();
             if (svc.Settings.WindowWidth >= 780 && svc.Settings.WindowHeight >= 500)
@@ -917,6 +918,7 @@ namespace Hallway
             Button b = null;
             for (var el = e.Source as StyledElement; el != null && b == null; el = el.Parent) b = el as Button;
             if (b?.DataContext is ReactionChip chip && current != null) { svc.ToggleReaction(current, chip.Msg, chip.Emoji); return; }
+            if (b?.DataContext is LinkCard card) { OpenLink(card.Url); return; }
             if (b?.DataContext is not ChatMessage m) return;
             if ((b.Tag as string) == "ack") { svc.ConfirmRead(current, m); return; }
             switch (b.Tag as string)

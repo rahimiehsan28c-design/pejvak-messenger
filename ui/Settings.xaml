@@ -121,6 +121,22 @@
           <CheckBox x:Name="DarkBox" Content="Dark theme"/>
         </StackPanel>
 
+        <TextBlock Text="Links and Jira" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
+        <CheckBox x:Name="PreviewsBox" Content="Show previews of links" Margin="0,0,0,4"/>
+        <TextBlock Style="{StaticResource Hint}" Margin="27,0,0,10" Text="When you send a link, this PC gets the page's title and picture and sends them along."/>
+        <TextBlock Text="Jira address" FontSize="12.5" Foreground="{DynamicResource SubText}" Margin="0,0,0,6"/>
+        <TextBox x:Name="JiraUrlBox" Style="{StaticResource Input}"/>
+        <TextBlock Text="Personal access token" FontSize="12.5" Foreground="{DynamicResource SubText}" Margin="0,8,0,6"/>
+        <PasswordBox x:Name="JiraTokenBox" Padding="8,7" BorderThickness="1" Background="{DynamicResource InputBg}" Foreground="{DynamicResource Text}"
+                     BorderBrush="{DynamicResource Line}" CaretBrush="{DynamicResource Text}"/>
+        <WrapPanel Margin="0,8,0,0">
+          <Button x:Name="JiraGetButton" Content="Get a token in Jira" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+          <Button x:Name="JiraCheckButton" Content="Check" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+          <Button x:Name="JiraRemoveButton" Content="Remove token" Style="{StaticResource SecondaryButton}"/>
+        </WrapPanel>
+        <TextBlock x:Name="JiraStatus" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <TextBlock x:Name="JiraHint" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+
         <TextBlock Text="Screen sharing" Style="{StaticResource FieldLabel}" Margin="0,18,0,4"/>
         <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
                    Text="Nothing is shared until you click Share my screen in a chat, and you can stop at any time. A bar at the top of the shared screen shows who's watching."/>

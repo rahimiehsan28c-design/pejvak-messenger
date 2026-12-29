@@ -102,10 +102,11 @@ namespace Hallway
                 pend.Frame = Json.Write(fr);
             }
             SavePending();
-            if (c.Kind == ConvKind.Saved) return;
+            if (c.Kind == ConvKind.Saved) { LookUpCard(c, m); return; }
             var frame = new Dictionary<string, object> { { "t", "edit" }, { "msg", m.Id }, { "text", text } };
             Scope(c, frame);
             SendToChat(c, frame);
+            LookUpCard(c, m);
         }
 
         void OnEdit(Peer p, Dictionary<string, object> f)

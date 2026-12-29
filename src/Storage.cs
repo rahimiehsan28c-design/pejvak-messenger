@@ -39,6 +39,11 @@ namespace Hallway
         public bool? AutoGifs { get; set; }
         /// GIFs in view play by themselves (null = on); otherwise only under the pointer.
         public bool? PlayGifs { get; set; }
+        /// Look up links I send and show their previews (null = on).
+        public bool? LinkPreviews { get; set; }
+        /// Our Jira, e.g. "http://192.168.1.5:8080", and my personal access token for it (encrypted).
+        public string JiraUrl { get; set; }
+        public string JiraToken { get; set; }
         /// Show the window minimised in the taskbar when a message arrives while it's hidden (null = on).
         public bool? TaskbarOnMessage { get; set; }
         // screen sharing

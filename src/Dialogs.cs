@@ -179,6 +179,8 @@ namespace Hallway
             var autoGifs = F<CheckBox>(w, "AutoGifsBox");
             var playGifs = F<CheckBox>(w, "PlayGifsBox");
             autoGifs.IsChecked = st.AutoGifs ?? true;
+            F<TextBlock>(w, "JiraHint").Text = LinkUiText.JiraHint;
+            var saveLinks = LinkUi.InitSettings(w, svc, url => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch (Exception ex) { MessageBox.Show(w, ex.Message, Brand.Name); } });
             playGifs.IsChecked = st.PlayGifs ?? true;
             int limit = st.AutoAcceptMaxMB ?? 1024;
             (autoChips.FirstOrDefault(rb => (string)rb.Tag == limit.ToString(CultureInfo.InvariantCulture)) ?? autoChips[2]).IsChecked = true;
@@ -316,6 +318,8 @@ namespace Hallway
                                     Brand.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
+                var linkProblem = saveLinks();
+                if (linkProblem != null) { MessageBox.Show(w, linkProblem, Brand.Name, MessageBoxButton.OK, MessageBoxImage.Information); return; }
                 var d = dir.Text.Trim();
                 if (string.Equals(d, ChatService.DefaultDownloadDir(), StringComparison.OrdinalIgnoreCase)) d = null;
                 st.ReadReceipts = receipts.IsChecked == true;

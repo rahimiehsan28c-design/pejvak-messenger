@@ -8,7 +8,7 @@ cd /d "%~dp0"
 set "DOTNET=dotnet"
 if exist "%USERPROFILE%\.dotnet-sdk\dotnet.exe" set "DOTNET=%USERPROFILE%\.dotnet-sdk\dotnet.exe"
 "%DOTNET%" --list-sdks 2>nul | findstr /b "10." >nul || (echo The .NET 10 SDK wasn't found. Get it from https://aka.ms/dotnet/download, or run "release.cmd windows" for Windows only. & exit /b 1)
-set VERSION=1.11.0
+set VERSION=1.12.0
 rem Not called OUTDIR: MSBuild would take that as its own output folder.
 set "PKGDIR=%~dp0..\out\linux"
 

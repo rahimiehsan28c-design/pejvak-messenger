@@ -19,7 +19,7 @@ namespace Hallway
     {
         public const string Name = "Pejvak Messenger";
         /// Shown to colleagues next to your IP address (both apps use the same number).
-        public const string Version = "1.11.0";
+        public const string Version = "1.12.0";
     }
 
     public static class Json
